@@ -33,6 +33,13 @@ from atlas_cli.commands.collaboration import (
 )
 from atlas_cli.commands.doctor import run_doctor
 from atlas_cli.commands.environment import run_environment_test_browser
+from atlas_cli.commands.federation import (
+    run_federation_contract_list,
+    run_federation_contract_propose,
+    run_mesh_peers_list,
+    run_mesh_peers_probe,
+    run_mesh_peers_register,
+)
 from atlas_cli.commands.governance import (
     run_config_cmd,
     run_permissions,
@@ -494,6 +501,41 @@ def create_parser() -> argparse.ArgumentParser:
     comp_verify = comp_sub.add_parser("verify", help="Verify cryptographic proof of bundle")
     comp_verify.add_argument("bundle_path", type=str, help="Path to exported bundle JSON")
 
+    # Command: atlas federation (Phase 18)
+    fed_parser = subparsers.add_parser(
+        "federation",
+        help="Multi-organization federation contract operations",
+    )
+    fed_sub = fed_parser.add_subparsers(dest="federation_command", help="Federation subcommands")
+    fed_contract = fed_sub.add_parser("contract", help="Manage federated task contracts")
+    fc_sub = fed_contract.add_subparsers(dest="contract_command", help="Contract subcommands")
+    fc_prop = fc_sub.add_parser("propose", help="Propose a federated SLA task contract")
+    fc_prop.add_argument("--initiator", required=True, help="Initiating tenant ID")
+    fc_prop.add_argument("--executor", required=True, help="Executing tenant ID")
+    fc_prop.add_argument("--task-type", required=True, help="Contract task type")
+    fc_prop.add_argument("--input-schema", default="{}", help="Input schema as JSON object")
+    fc_prop.add_argument("--output-schema", default="{}", help="Output schema as JSON object")
+    fc_prop.add_argument("--max-duration", type=float, default=300.0, help="Max SLA duration (s)")
+    fc_prop.add_argument("--penalty", type=float, default=0.0, help="Timeout SLA penalty (USD)")
+    fc_list = fc_sub.add_parser("list", help="List federated task contracts")
+    fc_list.add_argument("--tenant", default=None, help="Filter by participating tenant ID")
+
+    # Command: atlas mesh (Phase 18)
+    mesh_parser = subparsers.add_parser(
+        "mesh",
+        help="Self-healing agent mesh peer discovery and health operations",
+    )
+    mesh_sub = mesh_parser.add_subparsers(dest="mesh_command", help="Mesh subcommands")
+    mesh_peers = mesh_sub.add_parser("peers", help="Manage mesh worker peers")
+    mp_sub = mesh_peers.add_subparsers(dest="peers_command", help="Peer subcommands")
+    mp_reg = mp_sub.add_parser("register", help="Register a peer worker node")
+    mp_reg.add_argument("node_id", type=str, help="Unique mesh node ID")
+    mp_reg.add_argument("--tenant", required=True, help="Owning tenant ID")
+    mp_reg.add_argument("--endpoint", required=True, help="Peer node endpoint URL")
+    mp_reg.add_argument("--capabilities", default="", help="Comma-separated capability list")
+    mp_sub.add_parser("list", help="List registered mesh peers")
+    mp_sub.add_parser("probe", help="Run gossip health probe and task failover")
+
     return parser
 
 
@@ -549,6 +591,8 @@ def main(argv: list[str] | None = None) -> int:
         "workspace",
         "steering",
         "compliance",
+        "federation",
+        "mesh",
     }
 
     # Support piped input when no arguments are provided
@@ -836,6 +880,39 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.compliance_command == "verify":
             return run_compliance_verify(bundle_path=args.bundle_path)
+
+    if args.command == "federation":
+        if getattr(args, "federation_command", None) == "contract":
+            if getattr(args, "contract_command", None) == "propose":
+                return run_federation_contract_propose(
+                    initiating_tenant=args.initiator,
+                    executing_tenant=args.executor,
+                    task_type=args.task_type,
+                    input_schema_json=args.input_schema,
+                    output_schema_json=args.output_schema,
+                    max_duration_seconds=args.max_duration,
+                    sla_penalty_usd=args.penalty,
+                )
+            if getattr(args, "contract_command", None) == "list":
+                return run_federation_contract_list(tenant_id=args.tenant)
+        parser.print_help()
+        return 0
+
+    if args.command == "mesh":
+        if getattr(args, "mesh_command", None) == "peers":
+            if getattr(args, "peers_command", None) == "register":
+                return run_mesh_peers_register(
+                    node_id=args.node_id,
+                    tenant_id=args.tenant,
+                    endpoint=args.endpoint,
+                    capabilities_csv=args.capabilities,
+                )
+            if getattr(args, "peers_command", None) == "list":
+                return run_mesh_peers_list()
+            if getattr(args, "peers_command", None) == "probe":
+                return run_mesh_peers_probe()
+        parser.print_help()
+        return 0
 
     parser.print_help()
     return 1

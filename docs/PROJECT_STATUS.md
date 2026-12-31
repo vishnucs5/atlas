@@ -1,6 +1,18 @@
 # Project Status: ATLAS
 
-## Reliability Hardening — In Progress
+## Phase 18 Multi-Organization Federation & Self-Healing Agent Mesh — 100% COMPLETE & VERIFIED
+
+**Date:** 2026-12-31
+**Status:** Implemented and verified across M18.1–M18.6 after explicit human governance approval.
+
+- [x] **M18.1 Decentralized Task Contracts**: `packages/atlas-federation/src/atlas_federation/contract.py` (`FederatedTaskContract`, `ContractNegotiator`, `DifferentialPrivacyFilter`) with HMAC-SHA256 dual-signature lifecycle, strict schema & bool/int validation, expiry checks, and SLA timeout penalty calculation.
+- [x] **M18.2 Zero-Trust Cross-Tenant Mesh Gateway**: `packages/atlas-federation/src/atlas_federation/cross_org_gateway.py` (`CrossTenantMeshGateway`, `CrossOrgDelegation`, `build_atlas_did`) enforcing strict DID grammar, 30s TTL + nonce + monotonic sequence replay guards, outbound differential privacy redaction, reciprocal dual-custody `ActionFirewall` authorization, and peer quarantine after repeated violations.
+- [x] **M18.3 Self-Healing Gossip Mesh**: New workspace package `packages/atlas-mesh` (`SelfHealingMesh`, `MeshNodeInfo`, `MeshTaskLease`) with per-tenant Sybil enrollment caps, gossip probe retirement after 3 missed heartbeats, automatic task failover with strictly monotonic fencing tokens, stale commit rejection, and BFT quorum verification (`> 2n/3`).
+- [x] **M18.4 Blinded Merkle Lineage**: `packages/atlas-federation/src/atlas_federation/lineage.py` (`BlindedMerkleLineage`, `BlindedLineageBundle`, `MerkleInclusionProof`) providing CSPRNG-salted SHA-256 commitments, signed redacted bundle exports, inclusion proofs, selective disclosure verification, and tamper detection.
+- [x] **M18.5 Multi-Org REST API & CLI Control**: Added FastAPI endpoints in `apps/api/src/atlas_api/routes/federation.py` (`/api/v1/federation/*`, `/api/v1/mesh/*`) and CLI commands (`atlas federation contract [propose|list]`, `atlas mesh peers [register|list|probe]`) in `apps/cli/src/atlas_cli/commands/federation.py`.
+- [x] **M18.6 Acceptance Suite & Verification**: `tests/acceptance/test_phase18_acceptance.py` (`FED18-01` to `FED18-25`) — **25/25 PASS**. Combined targeted run with `test_phase15_acceptance.py`, `test_cli_foundation.py` (now hermetically isolated without external env var), and `test_production_api.py`: **73/73 PASS**. `run_agent_evals.py`: **5/5 PASS**. `ruff check .` passed; `ruff format --check .`: **776 files formatted**. Zero external dependencies invariant verified in `packages/atlas-core/pyproject.toml`.
+
+## Reliability Hardening — Completed
 
 **Date:** 2026-12-06
 

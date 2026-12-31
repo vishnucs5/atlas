@@ -17,6 +17,7 @@ from atlas_api.routes.dashboard import router as dashboard_router
 from atlas_api.routes.distributed import router as distributed_router
 from atlas_api.routes.enterprise import router as enterprise_router
 from atlas_api.routes.events import router as events_router
+from atlas_api.routes.federation import router as federation_router
 from atlas_api.routes.health import router as health_router
 from atlas_api.routes.marketplace import router as marketplace_router
 from atlas_api.routes.orchestration import router as orchestration_router
@@ -168,6 +169,7 @@ def create_app() -> FastAPI:
     app.include_router(distributed_router)
     app.include_router(enterprise_router)
     app.include_router(collaboration_router)
+    app.include_router(federation_router)
 
     # Embedded Operator Dashboard
     app.include_router(dashboard_router)

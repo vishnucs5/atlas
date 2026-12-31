@@ -4,6 +4,30 @@ Package: atlas-federation
 Version: 0.15.0
 """
 
+from atlas_federation.contract import (
+    ContractExpiredError,
+    ContractNegotiator,
+    ContractSignatureError,
+    ContractStateError,
+    ContractValidationError,
+    DifferentialPrivacyFilter,
+    FederatedTaskContract,
+    FederationContractError,
+    FederationContractStatus,
+)
+from atlas_federation.cross_org_gateway import (
+    CrossOrgDelegation,
+    CrossOrgSecurityError,
+    CrossTenantMeshGateway,
+    DelegationExpiredError,
+    FirewallDeniedError,
+    InvalidDIDError,
+    PeerQuarantinedError,
+    ReciprocalAuthError,
+    ReplayAttackError,
+    build_atlas_did,
+    validate_did,
+)
 from atlas_federation.delegation import (
     CrossInstanceDelegationEngine,
     InvalidResultEvidenceError,
@@ -30,6 +54,13 @@ from atlas_federation.identity import (
     FederationIdentityManager,
     ParticipantIdentity,
     TrustRelationship,
+)
+from atlas_federation.lineage import (
+    BlindedLineageBundle,
+    BlindedLineageNode,
+    BlindedMerkleLineage,
+    MerkleInclusionProof,
+    MerkleProofStep,
 )
 from atlas_federation.observability import (
     FederatedTraceContext,
@@ -135,4 +166,30 @@ __all__ = [
     "FederationTelemetryCollector",
     # Top-Level Gateway
     "FederationGateway",
+    # Phase 18: Contracts, Cross-Org Gateway & Blinded Lineage
+    "FederationContractStatus",
+    "FederatedTaskContract",
+    "DifferentialPrivacyFilter",
+    "ContractNegotiator",
+    "FederationContractError",
+    "ContractStateError",
+    "ContractSignatureError",
+    "ContractExpiredError",
+    "ContractValidationError",
+    "CrossOrgDelegation",
+    "CrossTenantMeshGateway",
+    "CrossOrgSecurityError",
+    "InvalidDIDError",
+    "ReplayAttackError",
+    "DelegationExpiredError",
+    "ReciprocalAuthError",
+    "FirewallDeniedError",
+    "PeerQuarantinedError",
+    "build_atlas_did",
+    "validate_did",
+    "BlindedLineageNode",
+    "MerkleProofStep",
+    "MerkleInclusionProof",
+    "BlindedLineageBundle",
+    "BlindedMerkleLineage",
 ]

@@ -245,8 +245,11 @@ def test_terminal_rendering_formatters() -> None:
     assert "Autonomous Task & Lifecycle Automation System" in banner
 
 
-def test_minimal_mode_headless_execution(capsys: pytest.CaptureFixture[str]) -> None:
-    """Verify minimal headless mode with structured output."""
+def test_minimal_mode_headless_execution(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify minimal headless mode with structured output without network calls."""
+    monkeypatch.setenv("ATLAS_HERMETIC_TEST", "1")
     # Test minimal execution with invalid empty prompt
     res = main(["--minimal", ""])
     assert res == 1

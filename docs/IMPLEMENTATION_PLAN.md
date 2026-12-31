@@ -1,6 +1,15 @@
 # Master Implementation Plan
 
-## Reliability Hardening (In Progress)
+## Phase 18: Multi-Organization Federation & Self-Healing Agent Mesh (COMPLETE)
+
+- [x] **M18.1 Decentralized Task Contracts**: `packages/atlas-federation/src/atlas_federation/contract.py` (`FederatedTaskContract`, `ContractNegotiator`, `DifferentialPrivacyFilter`).
+- [x] **M18.2 Cross-Tenant Mesh Gateway**: `packages/atlas-federation/src/atlas_federation/cross_org_gateway.py` (`CrossTenantMeshGateway`, `CrossOrgDelegation`, DID validation, replay/TTL guards, dual-custody `ActionFirewall`, peer quarantine).
+- [x] **M18.3 Self-Healing Gossip Mesh**: `packages/atlas-mesh/src/atlas_mesh/discovery.py` (`SelfHealingMesh`, Sybil caps, heartbeat retirement, monotonic fencing failover, BFT quorum).
+- [x] **M18.4 Blinded Merkle Lineage**: `packages/atlas-federation/src/atlas_federation/lineage.py` (`BlindedMerkleLineage`, inclusion proofs, selective disclosure, tamper detection).
+- [x] **M18.5 Multi-Org REST & CLI Control**: `apps/api/src/atlas_api/routes/federation.py` and `apps/cli/src/atlas_cli/commands/federation.py`.
+- [x] **M18.6 Acceptance Suite & Verification**: `tests/acceptance/test_phase18_acceptance.py` (25/25 PASS); combined regression with Phase 15, CLI foundation (hermetic fix), and production API (73/73 PASS); eval gate 5/5 PASS; Ruff lint & format clean across 776 files.
+
+## Reliability Hardening (Completed)
 
 - [x] Make DNS resolution uncertainty fail closed in Action Firewall network validation.
 - [x] Normalize provider failures at the ModelRouter boundary without surfacing upstream bodies or credential fragments.

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "atlas-mesh"
+version = "0.18.0"
+description = "ATLAS Self-Healing Gossip Mesh, Failover Scheduler & Byzantine Quorum Containment"
+requires-python = ">=3.11"
+dependencies = [
+    "atlas-core",
+    "pydantic>=2.7.0",
+]
+
+[tool.uv.sources]
+atlas-core = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/atlas_mesh"]

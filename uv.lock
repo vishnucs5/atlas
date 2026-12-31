@@ -18,6 +18,7 @@ members = [
     "atlas-enterprise",
     "atlas-federation",
     "atlas-marketplace",
+    "atlas-mesh",
     "atlas-models",
     "atlas-monorepo",
     "atlas-multimodal",
@@ -412,6 +413,21 @@ requires-dist = [
     { name = "atlas-orchestration", editable = "packages/atlas-orchestration" },
     { name = "atlas-policy", editable = "packages/atlas-policy" },
     { name = "atlas-storage", editable = "packages/atlas-storage" },
+    { name = "pydantic", specifier = ">=2.7.0" },
+]
+
+[[package]]
+name = "atlas-mesh"
+version = "0.18.0"
+source = { editable = "packages/atlas-mesh" }
+dependencies = [
+    { name = "atlas-core" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "atlas-core", editable = "packages/atlas-core" },
     { name = "pydantic", specifier = ">=2.7.0" },
 ]
 
