@@ -12,6 +12,9 @@ dependencies = [
     "atlas-core",
     "atlas-storage",
     "atlas-observability",
+    "atlas-agent",
+    "atlas-collaboration",
+    "atlas-coordination",
     "atlas-orchestration",
     "atlas-marketplace",
     "atlas-skills",
@@ -22,12 +25,16 @@ dependencies = [
     "fastapi>=0.110.0",
     "httpx>=0.27.0",
     "pydantic>=2.7.0",
+    "uvicorn>=0.30.0",
 ]
 
 [tool.uv.sources]
 atlas-core = { workspace = true }
 atlas-storage = { workspace = true }
 atlas-observability = { workspace = true }
+atlas-agent = { workspace = true }
+atlas-collaboration = { workspace = true }
+atlas-coordination = { workspace = true }
 atlas-orchestration = { workspace = true }
 atlas-marketplace = { workspace = true }
 atlas-skills = { workspace = true }

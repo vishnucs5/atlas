@@ -31,9 +31,15 @@ memory_kib="$(awk '/MemTotal:/ { print $2 }' /proc/meminfo)"
 minimum_memory_kib=$((4 * 1024 * 1024))
 (( memory_kib >= minimum_memory_kib )) || fail "At least 4 GiB RAM is required; found $((memory_kib / 1024 / 1024)) GiB."
 
-available_kib="$(df -Pk "$script_dir" | awk 'NR == 2 { print $4 }')"
+disk_path="$script_dir"
+docker_root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+docker_root="${docker_root%$'\r'}"
+if [[ -n "$docker_root" && -d "$docker_root" ]]; then
+  disk_path="$docker_root"
+fi
+available_kib="$(df -Pk "$disk_path" | awk 'NR == 2 { print $4 }')"
 minimum_disk_kib=$((20 * 1024 * 1024))
-(( available_kib >= minimum_disk_kib )) || fail "At least 20 GiB free disk is required; found $((available_kib / 1024 / 1024)) GiB."
+(( available_kib >= minimum_disk_kib )) || fail "At least 20 GiB free disk is required at $disk_path; found $((available_kib / 1024 / 1024)) GiB."
 
 architecture="$(uname -m)"
 if [[ "$architecture" != "aarch64" && "$architecture" != "arm64" ]]; then
@@ -42,7 +48,14 @@ fi
 
 read_env_value() {
   local name="$1"
-  awk -F= -v key="$name" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$env_file"
+  local value
+  value="$(awk -F= -v key="$name" '$1 == key { sub(/^[^=]*=/, ""); sub(/\r$/, ""); print; exit }' "$env_file")"
+  if [[ "$value" == \"*\" && ${#value} -ge 2 ]]; then
+    value="${value:1:${#value}-2}"
+  elif [[ "$value" == \'*\' && ${#value} -ge 2 ]]; then
+    value="${value:1:${#value}-2}"
+  fi
+  printf '%s' "$value"
 }
 
 for required in ATLAS_DATABASE_URL REDIS_PASSWORD ATLAS_VAULT_ENCRYPTION_KEY \
@@ -51,8 +64,13 @@ for required in ATLAS_DATABASE_URL REDIS_PASSWORD ATLAS_VAULT_ENCRYPTION_KEY \
   [[ -n "$(read_env_value "$required")" ]] || fail "$required must be set in $env_file"
 done
 
+database_url="$(read_env_value ATLAS_DATABASE_URL)"
+if [[ "$database_url" != postgres://* && "$database_url" != postgresql://* ]]; then
+  fail "ATLAS_DATABASE_URL must start with postgres:// or postgresql:// in $env_file"
+fi
+
 ATLAS_ENV_FILE="$env_file" docker compose --env-file "$env_file" -f "$compose_file" config --quiet
 
-printf 'PREFLIGHT PASSED: %s, %s GiB RAM, %s GiB free disk.\n' \
-  "$architecture" "$((memory_kib / 1024 / 1024))" "$((available_kib / 1024 / 1024))"
+printf 'PREFLIGHT PASSED: %s, %s GiB RAM, %s GiB free disk at %s.\n' \
+  "$architecture" "$((memory_kib / 1024 / 1024))" "$((available_kib / 1024 / 1024))" "$disk_path"
 printf 'Before deployment, confirm the cloud firewall permits inbound TCP 80 and 443.\n'

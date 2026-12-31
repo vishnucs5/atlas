@@ -1,5 +1,5 @@
 # ATLAS Production Runtime Containerfile
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 # Set environment flags
 ENV PYTHONUNBUFFERED=1 \
@@ -27,9 +27,10 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages ./packages
 COPY apps ./apps
+COPY migrations ./migrations
 
 # Install dependencies using uv workspace
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --all-packages --no-editable
 
 # Place virtual environment binaries on PATH
 ENV PATH="/app/.venv/bin:$PATH"

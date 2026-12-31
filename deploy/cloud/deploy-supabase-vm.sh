@@ -25,7 +25,19 @@ compose_file="$script_dir/docker-compose.supabase.yml"
 # before starting any containers.
 ATLAS_ENV_FILE="$env_file" bash "$script_dir/preflight-vm.sh"
 
-atlas_domain="$(awk -F= '/^ATLAS_DOMAIN=/{sub(/^[^=]*=/, ""); print; exit}' "$env_file")"
+read_env_value() {
+  local name="$1"
+  local value
+  value="$(awk -F= -v key="$name" '$1 == key { sub(/^[^=]*=/, ""); sub(/\r$/, ""); print; exit }' "$env_file")"
+  if [[ "$value" == \"*\" && ${#value} -ge 2 ]]; then
+    value="${value:1:${#value}-2}"
+  elif [[ "$value" == \'*\' && ${#value} -ge 2 ]]; then
+    value="${value:1:${#value}-2}"
+  fi
+  printf '%s' "$value"
+}
+
+atlas_domain="$(read_env_value ATLAS_DOMAIN)"
 [[ -n "$atlas_domain" ]] || fail "ATLAS_DOMAIN is required in $env_file"
 
 compose=(docker compose --env-file "$env_file" -f "$compose_file")
@@ -35,7 +47,8 @@ compose=(docker compose --env-file "$env_file" -f "$compose_file")
 "${compose[@]}" up -d --build --remove-orphans
 
 ready_url="https://${atlas_domain}/readyz"
-for attempt in $(seq 1 30); do
+# Allow up to ~180s+ for initial ACME certificate issuance, migrations, and API healthcheck.
+for attempt in $(seq 1 90); do
   if curl --fail --silent --show-error --max-time 10 "$ready_url" >/dev/null; then
     printf 'ATLAS is ready at %s\n' "$ready_url"
     exit 0

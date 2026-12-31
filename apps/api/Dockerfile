@@ -4,7 +4,7 @@
 # ==============================================================================
 
 # --- Stage 1: Build & Dependency Resolution ---
-FROM python:3.11-slim AS builder
+FROM python:3.11-slim-bookworm AS builder
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -22,11 +22,12 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 COPY pyproject.toml uv.lock ./
 COPY packages ./packages
 COPY apps ./apps
+COPY migrations ./migrations
 
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --all-packages --no-editable
 
 # --- Stage 2: Production Distroless/Minimal Runtime ---
-FROM python:3.11-slim AS runner
+FROM python:3.11-slim-bookworm AS runner
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -49,6 +50,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder --chown=atlas:atlas /build/.venv /app/.venv
 COPY --from=builder --chown=atlas:atlas /build/packages /app/packages
 COPY --from=builder --chown=atlas:atlas /build/apps /app/apps
+COPY --from=builder --chown=atlas:atlas /build/migrations /app/migrations
 COPY --from=builder --chown=atlas:atlas /build/pyproject.toml /app/pyproject.toml
 
 USER atlas
