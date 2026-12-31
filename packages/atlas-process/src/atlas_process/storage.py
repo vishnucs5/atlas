@@ -2030,7 +2030,7 @@ class PostgresProcessStorage:
             self._pool = None
 
     def initialize(self) -> None:
-        """Apply schema DDL idempotently from migrations in forward order."""
+        """Apply schema DDL idempotently from migrations in forward order with version tracking."""
         pool = self._ensure_pool()
         migrations_dir = _resolve_migrations_dir()
 
@@ -2039,11 +2039,58 @@ class PostgresProcessStorage:
             raise StorageError(f"No migration SQL files found in {migrations_dir}")
 
         with pool.connection() as conn:
-            with conn.cursor() as cur:
-                for m_file in migration_files:
-                    ddl = m_file.read_text(encoding="utf-8")
-                    cur.execute(ddl)
-            conn.commit()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS atlas_schema_migrations (
+                            filename TEXT PRIMARY KEY,
+                            sha256 TEXT NOT NULL,
+                            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        );
+                        """
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+            for m_file in migration_files:
+                # Decode with universal newlines so SHA-256 stays consistent across CRLF/LF checkouts.
+                ddl = m_file.read_text(encoding="utf-8")
+                checksum = hashlib.sha256(ddl.encode("utf-8")).hexdigest()
+                filename = m_file.name
+
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT sha256 FROM atlas_schema_migrations WHERE filename = %s",
+                        (filename,),
+                    )
+                    row = cur.fetchone()
+
+                if row is not None:
+                    recorded_sha256 = row[0]
+                    if recorded_sha256 != checksum:
+                        conn.rollback()
+                        raise StorageError(
+                            f"Migration checksum mismatch for '{filename}': "
+                            f"recorded {recorded_sha256}, found {checksum}. "
+                            "Applied migrations must not be modified."
+                        )
+                    conn.rollback()
+                    continue
+
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute(ddl)
+                        cur.execute(
+                            "INSERT INTO atlas_schema_migrations (filename, sha256) VALUES (%s, %s)",
+                            (filename, checksum),
+                        )
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
 
     def save_definition(self, definition: ProcessDefinition) -> None:
         pool = self._ensure_pool()
