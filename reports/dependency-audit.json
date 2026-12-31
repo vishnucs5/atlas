@@ -1,6 +1,6 @@
 {
-  "audit_id": "dep-audit-1795270363",
-  "generated_at": "2026-11-21T14:12:43.476617+00:00",
+  "audit_id": "dep-audit-1798694582",
+  "generated_at": "2026-12-31T05:23:02.628900+00:00",
   "scanner": "pip-audit",
   "scanner_version": "2.10.1",
   "vulnerability_database": "PyPI / OSV Advisory Database",
@@ -8,7 +8,7 @@
   "evaluation": {
     "status": "PASS",
     "threshold": "MODERATE",
-    "total_packages_scanned": 41,
+    "total_packages_scanned": 37,
     "violations_count": 0,
     "exempted_count": 0,
     "ignored_low_severity_count": 0,
@@ -31,11 +31,6 @@
       {
         "name": "anyio",
         "version": "4.16.0",
-        "vulns": []
-      },
-      {
-        "name": "backports-tarfile",
-        "version": "1.2.0",
         "vulns": []
       },
       {
@@ -84,11 +79,6 @@
         "vulns": []
       },
       {
-        "name": "importlib-metadata",
-        "version": "10.2.0",
-        "vulns": []
-      },
-      {
         "name": "jaraco-classes",
         "version": "3.4.0",
         "vulns": []
@@ -106,11 +96,6 @@
       {
         "name": "keyring",
         "version": "25.7.0",
-        "vulns": []
-      },
-      {
-        "name": "lazy-importer",
-        "version": "0.1.0",
         "vulns": []
       },
       {
@@ -216,11 +201,6 @@
       {
         "name": "wcwidth",
         "version": "0.9.4",
-        "vulns": []
-      },
-      {
-        "name": "zipp",
-        "version": "4.1.2",
         "vulns": []
       }
     ],

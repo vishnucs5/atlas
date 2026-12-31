@@ -95,6 +95,7 @@ from atlas_federation.security import (
     PeerSecurityPolicy,
     TenantIsolationError,
 )
+from atlas_federation.storage import FederationMeshStorage
 from atlas_federation.workflow_exchange import (
     FederatedPackageError,
     FederatedPackageRecord,
@@ -192,4 +193,5 @@ __all__ = [
     "MerkleInclusionProof",
     "BlindedLineageBundle",
     "BlindedMerkleLineage",
+    "FederationMeshStorage",
 ]

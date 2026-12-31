@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:5228a4c5-d1d0-4a32-b8d8-4f48a1d64105",
+  "serialNumber": "urn:uuid:fb2ee886-778f-4052-a65c-44ab3e5c8816",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-21T14:12:12Z",
+    "timestamp": "2026-12-31T05:25:05Z",
     "tools": [
       {
         "vendor": "ATLAS Engineering",
@@ -15,9 +15,9 @@
     ],
     "component": {
       "type": "application",
-      "bom-ref": "pkg:pypi/atlas-cli@0.16.8",
+      "bom-ref": "pkg:pypi/atlas-cli@0.18.0",
       "name": "atlas-cli",
-      "version": "0.16.8",
+      "version": "0.18.0",
       "description": "ATLAS CLI \u2014 Autonomous Developer Environment & Enterprise Coding Agent",
       "licenses": [
         {
@@ -128,7 +128,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "dceae7a2bdd93c1e445988cc0edd5d2dc4b496fcaa9c50da92272e1bb686b1cc"
+          "content": "143af71871352363287b5933513aaed5577c696571476292a7d10f704292fd13"
         }
       ]
     },
@@ -153,7 +153,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "53703d0563dab1cb7ad875aa294c2aa9fb8e865b2730eb779a8c7dfd2c4b6b07"
+          "content": "21007cd5b7e49ed8e63485fad2712d2b6f069ac6a6baaed9652266c52653d78e"
         }
       ]
     },
@@ -178,7 +178,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "276452e9deb18fbd7a9c07a99ebf8e7bf9efb4cf5bf6c7215c5094e107bff046"
+          "content": "03949197efbf93a7b53fa4f4ffbb0a836ad6bfb52c7f053d028ae8b96c5e9441"
         }
       ]
     },
@@ -209,12 +209,12 @@
     },
     {
       "type": "application",
-      "bom-ref": "pkg:generic/atlas/atlas-cli@0.17.0",
+      "bom-ref": "pkg:generic/atlas/atlas-cli@0.18.0",
       "name": "atlas-cli",
-      "version": "0.17.0",
+      "version": "0.18.0",
       "description": "ATLAS CLI \u2014 Native, Autonomous Developer Environment and Enterprise Coding Agent",
       "scope": "required",
-      "purl": "pkg:generic/atlas/atlas-cli@0.17.0",
+      "purl": "pkg:generic/atlas/atlas-cli@0.18.0",
       "supplier": {
         "name": "ATLAS Engineering"
       },
@@ -228,7 +228,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a23920df7c61e79191e9f69194785a9578b399eb480c9b961d6a40862fd20d13"
+          "content": "624705cfa7c8398300756544cff79880308595e1f71267aa63972183e2accdbd"
         }
       ]
     },
@@ -428,7 +428,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "307061458dd2eb634b0bfd7341cbaffd83786efdb9d0756b57c249a30f5f9400"
+          "content": "0a02dd2a1b74263871a5d3adb7ee3a0ee3fc588b0524b158e8f482f762e0088d"
         }
       ]
     },
@@ -459,6 +459,31 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:generic/atlas/atlas-mesh@0.18.0",
+      "name": "atlas-mesh",
+      "version": "0.18.0",
+      "description": "ATLAS Self-Healing Gossip Mesh, Failover Scheduler & Byzantine Quorum Containment",
+      "scope": "required",
+      "purl": "pkg:generic/atlas/atlas-mesh@0.18.0",
+      "supplier": {
+        "name": "ATLAS Engineering"
+      },
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fd284cf47f3a068a2cc9eb617a97cd29046b3d15a822019489e8d23636e79ed0"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:generic/atlas/atlas-models@0.1.0",
       "name": "atlas-models",
       "version": "0.1.0",
@@ -478,7 +503,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7044b7ab34934023c11825dcc8d23c90cad1fe3a795a4b3658bc30e4c602f37a"
+          "content": "06cf84ee22881b7e48926129e0ea4c418e2e1cf73db6373e735703da8ec89935"
         }
       ]
     },
@@ -503,7 +528,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a60b70463f31b9cdf6a6f098e79f62e6945a90bbaeb69b4b3940082032b4af55"
+          "content": "5f1e32fa3157ee8bf19c58d107e28bc147cdc165e16c67b8dc4c1e088ba10e76"
         }
       ]
     },
@@ -628,7 +653,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "009d5d662afc1cf9e475ba52706c199960be7ee981c385cafb59184fbb45c8f3"
+          "content": "614a4db17bb0f4c3abca214f6de31285515f9ba247193746f3d307b9b97ceca9"
         }
       ]
     },
@@ -653,7 +678,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "1fb8ea9f8517cfd456db597e29f08d9802928f7502fb0833ee2e889ea36dfab4"
+          "content": "26542210b6d5cb8e2b0d414e6d5cf952d32e3e2ef2465ec8d5452ef67f515d40"
         }
       ]
     },
@@ -728,7 +753,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "2ad10ae34fffe8f95e174a5903970c73170e9bc1a1c8ff3a6a102b61794e40ad"
+          "content": "0a31e89d0f906e72fdc26d48301dbf1bde43ba61c5831ed993ca2e1cfdb25384"
         }
       ]
     },
@@ -4014,7 +4039,9 @@
         "pkg:generic/atlas/atlas-core",
         "pkg:generic/atlas/atlas-distributed",
         "pkg:generic/atlas/atlas-enterprise",
+        "pkg:generic/atlas/atlas-federation",
         "pkg:generic/atlas/atlas-marketplace",
+        "pkg:generic/atlas/atlas-mesh",
         "pkg:generic/atlas/atlas-observability",
         "pkg:generic/atlas/atlas-orchestration",
         "pkg:generic/atlas/atlas-skills",
@@ -4037,8 +4064,10 @@
       ]
     },
     {
-      "ref": "pkg:generic/atlas/atlas-cli@0.17.0",
+      "ref": "pkg:generic/atlas/atlas-cli@0.18.0",
       "dependsOn": [
+        "pkg:generic/atlas/atlas-federation",
+        "pkg:generic/atlas/atlas-mesh",
         "pkg:generic/atlas/atlas-models",
         "pkg:pypi/cryptography",
         "pkg:pypi/httpx",
@@ -4149,6 +4178,13 @@
         "pkg:generic/atlas/atlas-orchestration",
         "pkg:generic/atlas/atlas-policy",
         "pkg:generic/atlas/atlas-storage",
+        "pkg:pypi/pydantic"
+      ]
+    },
+    {
+      "ref": "pkg:generic/atlas/atlas-mesh@0.18.0",
+      "dependsOn": [
+        "pkg:generic/atlas/atlas-core",
         "pkg:pypi/pydantic"
       ]
     },

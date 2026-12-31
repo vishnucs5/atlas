@@ -92,7 +92,7 @@ def load_internal_package_metadata(repo_root: Path) -> dict[str, dict[str, str]]
                     src_dir = app / "src"
                     tree_hash = _hash_directory(src_dir) if src_dir.is_dir() else ""
                     meta[name] = {
-                        "version": data.get("version", "0.16.8"),
+                        "version": data.get("version", "0.18.0"),
                         "license": "Apache-2.0",
                         "description": data.get("description", f"ATLAS application {name}"),
                         "sha256": tree_hash,
@@ -232,9 +232,9 @@ def generate_sbom(
             ],
             "component": {
                 "type": "application",
-                "bom-ref": "pkg:pypi/atlas-cli@0.16.8",
+                "bom-ref": f"pkg:pypi/atlas-cli@{internal_metadata.get('atlas-cli', {}).get('version', '0.18.0')}",
                 "name": "atlas-cli",
-                "version": "0.16.8",
+                "version": internal_metadata.get("atlas-cli", {}).get("version", "0.18.0"),
                 "description": "ATLAS CLI — Autonomous Developer Environment & Enterprise Coding Agent",
                 "licenses": [{"license": {"id": "Apache-2.0"}}],
             },

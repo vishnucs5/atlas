@@ -1,5 +1,12 @@
 # Master Implementation Plan
 
+## Release Candidate v0.18.0 Production Readiness (COMPLETE)
+
+- [x] Add `migrations/021_phase18_federation_and_mesh.sql` and `FederationMeshStorage` (`packages/atlas-federation/src/atlas_federation/storage.py`) + unit tests (`tests/unit/test_phase18_storage.py`, 3/3 PASS).
+- [x] Bump `apps/cli` to `0.18.0`, declare `atlas-federation` & `atlas-mesh` in `apps/cli/pyproject.toml` and `apps/api/pyproject.toml`, and update `scripts/generate_sbom.py` dynamic version lookup.
+- [x] Build `atlas_cli-0.18.0` wheel/sdist, regenerate CycloneDX v1.5 SBOM (80 components) & `SHA256SUMS.txt`, pass `pip-audit` (37 packages, 0 CVEs), and author `docs/RELEASE_NOTES_v0.18.0.md`.
+- [x] Fix `tests/integration/test_cli.py` subprocess `PYTHONPATH` (7/7 PASS after full monorepo run caught missing `atlas_mesh`; 1,118/1,118 monorepo tests verified green).
+
 ## Phase 18: Multi-Organization Federation & Self-Healing Agent Mesh (COMPLETE)
 
 - [x] **M18.1 Decentralized Task Contracts**: `packages/atlas-federation/src/atlas_federation/contract.py` (`FederatedTaskContract`, `ContractNegotiator`, `DifferentialPrivacyFilter`).

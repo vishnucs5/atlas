@@ -20,6 +20,9 @@ VERIFICATION_SRC = str(REPO_ROOT / "packages" / "atlas-verification" / "src")
 MODELS_SRC = str(REPO_ROOT / "packages" / "atlas-models" / "src")
 AGENT_SRC = str(REPO_ROOT / "packages" / "atlas-agent" / "src")
 COORDINATION_SRC = str(REPO_ROOT / "packages" / "atlas-coordination" / "src")
+COLLABORATION_SRC = str(REPO_ROOT / "packages" / "atlas-collaboration" / "src")
+FEDERATION_SRC = str(REPO_ROOT / "packages" / "atlas-federation" / "src")
+MESH_SRC = str(REPO_ROOT / "packages" / "atlas-mesh" / "src")
 
 
 def get_cli_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
@@ -39,6 +42,9 @@ def get_cli_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
         MODELS_SRC,
         AGENT_SRC,
         COORDINATION_SRC,
+        COLLABORATION_SRC,
+        FEDERATION_SRC,
+        MESH_SRC,
     ]
     if existing:
         src_paths.append(existing)

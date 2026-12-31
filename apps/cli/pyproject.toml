@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atlas-cli"
-version = "0.17.0"
+version = "0.18.0"
 description = "ATLAS CLI — Native, Autonomous Developer Environment and Enterprise Coding Agent"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,6 +27,8 @@ classifiers = [
 ]
 keywords = ["agent", "cli", "coding-agent", "autonomous", "mcp", "developer-tools"]
 dependencies = [
+    "atlas-federation",
+    "atlas-mesh",
     "atlas-models",
     "cryptography>=50.0.2",
     "httpx>=0.27.0",
@@ -41,6 +43,8 @@ dependencies = [
 ]
 
 [tool.uv.sources]
+atlas-federation = { workspace = true }
+atlas-mesh = { workspace = true }
 atlas-models = { workspace = true }
 
 [project.urls]
