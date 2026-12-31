@@ -69,6 +69,7 @@ USER atlas
 
 # Opt-in Playwright Chromium install (kept off by default for lean, arm64-safe builds)
 ARG INSTALL_PLAYWRIGHT_BROWSER=false
+ENV INSTALL_PLAYWRIGHT_BROWSER=${INSTALL_PLAYWRIGHT_BROWSER}
 RUN if [ "$INSTALL_PLAYWRIGHT_BROWSER" = "true" ]; then \
         python -m playwright install chromium; \
     fi
@@ -76,5 +77,6 @@ RUN if [ "$INSTALL_PLAYWRIGHT_BROWSER" = "true" ]; then \
 HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
     CMD python -c "from pathlib import Path; assert b'atlas' in Path('/proc/1/cmdline').read_bytes()"
 
-ENTRYPOINT ["atlas", "worker", "run"]
-CMD ["--capabilities", "desktop,browser", "--heartbeat-interval", "5.0", "--poll-interval", "1.0"]
+# Derive default capabilities from INSTALL_PLAYWRIGHT_BROWSER without advertising
+# browser when Chromium is absent; allow explicit runtime override via ATLAS_WORKER_CAPABILITIES.
+CMD ["sh", "-c", "caps=\"${ATLAS_WORKER_CAPABILITIES:-}\"; if [ -z \"$caps\" ]; then if [ \"${INSTALL_PLAYWRIGHT_BROWSER:-false}\" = \"true\" ]; then caps=desktop,browser; else caps=desktop; fi; fi; export ATLAS_WORKER_CAPABILITIES=\"$caps\"; exec atlas worker run --capabilities \"$caps\" --heartbeat-interval 5.0 --poll-interval 1.0"]
