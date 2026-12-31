@@ -10,10 +10,14 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from atlas_federation.contract import FederatedTaskContract, FederationContractStatus
 from atlas_federation.lineage import BlindedLineageNode
+
+FENCING_COUNTER_KEY = "fencing_counter"
 
 
 class FederationMeshStorage:
@@ -108,6 +112,11 @@ class FederationMeshStorage:
 
             CREATE INDEX IF NOT EXISTS idx_blinded_lineage_org_tenant
                 ON federation_blinded_lineage_nodes(organization_id, tenant_id);
+
+            CREATE TABLE IF NOT EXISTS mesh_metadata (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """)
             conn.commit()
             if self._conn is None:
@@ -224,7 +233,232 @@ class FederationMeshStorage:
             schema_version=row["schema_version"],
         )
 
-    # ── Mesh Peers & Monotonically Fenced Leases ─────────────────────────────
+    # ── Mesh Peers, Metadata & Monotonically Fenced Leases ───────────────────
+
+    @staticmethod
+    def _begin_immediate(conn: sqlite3.Connection) -> None:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE;")
+
+    @staticmethod
+    def _read_metadata_locked(conn: sqlite3.Connection, key: str) -> str | None:
+        row = conn.execute("SELECT value FROM mesh_metadata WHERE key = ?;", (key,)).fetchone()
+        if row is None:
+            return None
+        return str(row["value"])
+
+    @staticmethod
+    def _write_metadata_locked(conn: sqlite3.Connection, key: str, value: str) -> None:
+        conn.execute(
+            """
+            INSERT INTO mesh_metadata (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+            """,
+            (key, value),
+        )
+
+    @classmethod
+    def _read_fencing_counter_locked(cls, conn: sqlite3.Connection) -> int:
+        raw_value = cls._read_metadata_locked(conn, FENCING_COUNTER_KEY)
+        stored = 0
+        if raw_value is not None:
+            try:
+                stored = int(raw_value)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid persisted '{FENCING_COUNTER_KEY}' metadata value: {raw_value!r}."
+                ) from exc
+            if stored < 0:
+                raise ValueError(
+                    f"Persisted '{FENCING_COUNTER_KEY}' metadata value cannot be negative: {stored}."
+                )
+        row = conn.execute(
+            "SELECT COALESCE(MAX(fencing_token), 0) AS max_token FROM mesh_task_leases;"
+        ).fetchone()
+        max_active = int(row["max_token"]) if row is not None else 0
+        return max(stored, max_active)
+
+    @classmethod
+    def _advance_fencing_counter_locked(cls, conn: sqlite3.Connection, min_value: int) -> int:
+        if min_value < 0:
+            raise ValueError(f"Fencing counter cannot be negative: {min_value}.")
+        current = cls._read_fencing_counter_locked(conn)
+        new_value = max(current, min_value)
+        raw_stored = cls._read_metadata_locked(conn, FENCING_COUNTER_KEY)
+        if raw_stored is None or int(raw_stored) < new_value:
+            cls._write_metadata_locked(conn, FENCING_COUNTER_KEY, str(new_value))
+        return new_value
+
+    @staticmethod
+    def _upsert_mesh_peer_locked(
+        conn: sqlite3.Connection,
+        *,
+        node_id: str,
+        tenant_id: str,
+        endpoint: str,
+        capabilities: list[str],
+        status: str,
+        last_heartbeat: float,
+        missed_heartbeats: int = 0,
+        active_tasks: int = 0,
+        max_concurrency: int = 10,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO mesh_peers (
+                node_id, tenant_id, endpoint, capabilities, status,
+                last_heartbeat, missed_heartbeats, active_tasks, max_concurrency
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(node_id) DO UPDATE SET
+                endpoint = excluded.endpoint,
+                capabilities = excluded.capabilities,
+                status = excluded.status,
+                last_heartbeat = excluded.last_heartbeat,
+                missed_heartbeats = excluded.missed_heartbeats,
+                active_tasks = excluded.active_tasks,
+                max_concurrency = excluded.max_concurrency;
+            """,
+            (
+                node_id,
+                tenant_id,
+                endpoint,
+                json.dumps(capabilities),
+                status,
+                last_heartbeat,
+                missed_heartbeats,
+                active_tasks,
+                max_concurrency,
+            ),
+        )
+
+    @classmethod
+    def _upsert_mesh_lease_locked(
+        cls,
+        conn: sqlite3.Connection,
+        *,
+        task_id: str,
+        node_id: str,
+        fencing_token: int,
+        required_capabilities: list[str],
+        assigned_at: float,
+    ) -> None:
+        existing = conn.execute(
+            "SELECT fencing_token FROM mesh_task_leases WHERE task_id = ?;",
+            (task_id,),
+        ).fetchone()
+        if existing is not None and fencing_token <= int(existing["fencing_token"]):
+            raise ValueError(
+                f"Stale fencing token {fencing_token} <= {existing['fencing_token']} for '{task_id}'."
+            )
+        conn.execute(
+            """
+            INSERT INTO mesh_task_leases (
+                task_id, node_id, fencing_token, required_capabilities, assigned_at
+            ) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(task_id) DO UPDATE SET
+                node_id = excluded.node_id,
+                fencing_token = excluded.fencing_token,
+                required_capabilities = excluded.required_capabilities,
+                assigned_at = excluded.assigned_at;
+            """,
+            (
+                task_id,
+                node_id,
+                fencing_token,
+                json.dumps(required_capabilities),
+                assigned_at,
+            ),
+        )
+        cls._advance_fencing_counter_locked(conn, fencing_token)
+
+    @classmethod
+    def _delete_mesh_lease_locked(cls, conn: sqlite3.Connection, task_id: str) -> bool:
+        existing = conn.execute(
+            "SELECT fencing_token FROM mesh_task_leases WHERE task_id = ?;",
+            (task_id,),
+        ).fetchone()
+        if existing is not None:
+            cls._advance_fencing_counter_locked(conn, int(existing["fencing_token"]))
+        cursor = conn.execute("DELETE FROM mesh_task_leases WHERE task_id = ?;", (task_id,))
+        return cursor.rowcount > 0
+
+    def get_metadata(self, key: str) -> str | None:
+        """Fetch a persisted mesh metadata value by key."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                return self._read_metadata_locked(conn, key)
+            finally:
+                if self._conn is None:
+                    conn.close()
+
+    def set_metadata(self, key: str, value: str) -> None:
+        """Persist a mesh metadata key/value entry (never store secrets here)."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                self._write_metadata_locked(conn, key, value)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                if self._conn is None:
+                    conn.close()
+
+    def get_fencing_counter(self) -> int:
+        """Return the monotonic fencing counter high-water mark."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                return self._read_fencing_counter_locked(conn)
+            finally:
+                if self._conn is None:
+                    conn.close()
+
+    def set_fencing_counter(self, value: int) -> int:
+        """Monotonically persist the fencing counter (never decreases below current value)."""
+        if value < 0:
+            raise ValueError(f"Fencing counter cannot be negative: {value}.")
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                self._begin_immediate(conn)
+                new_value = self._advance_fencing_counter_locked(conn, value)
+                conn.commit()
+                return new_value
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                if self._conn is None:
+                    conn.close()
+
+    def advance_fencing_counter(self, min_value: int | None = None) -> int:
+        """Monotonically advance and persist the fencing counter.
+
+        When ``min_value`` is supplied, persists ``max(current_counter, min_value)``.
+        When omitted, increments the current counter by ``1``.
+        """
+        if min_value is not None and min_value < 0:
+            raise ValueError(f"Fencing counter cannot be negative: {min_value}.")
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                self._begin_immediate(conn)
+                if min_value is None:
+                    target = self._read_fencing_counter_locked(conn) + 1
+                else:
+                    target = min_value
+                new_value = self._advance_fencing_counter_locked(conn, target)
+                conn.commit()
+                return new_value
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                if self._conn is None:
+                    conn.close()
 
     def save_mesh_peer(
         self,
@@ -243,34 +477,22 @@ class FederationMeshStorage:
         with self._lock:
             conn = self._get_connection()
             try:
-                conn.execute(
-                    """
-                    INSERT INTO mesh_peers (
-                        node_id, tenant_id, endpoint, capabilities, status,
-                        last_heartbeat, missed_heartbeats, active_tasks, max_concurrency
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(node_id) DO UPDATE SET
-                        endpoint = excluded.endpoint,
-                        capabilities = excluded.capabilities,
-                        status = excluded.status,
-                        last_heartbeat = excluded.last_heartbeat,
-                        missed_heartbeats = excluded.missed_heartbeats,
-                        active_tasks = excluded.active_tasks,
-                        max_concurrency = excluded.max_concurrency;
-                    """,
-                    (
-                        node_id,
-                        tenant_id,
-                        endpoint,
-                        json.dumps(capabilities),
-                        status,
-                        last_heartbeat,
-                        missed_heartbeats,
-                        active_tasks,
-                        max_concurrency,
-                    ),
+                self._upsert_mesh_peer_locked(
+                    conn,
+                    node_id=node_id,
+                    tenant_id=tenant_id,
+                    endpoint=endpoint,
+                    capabilities=capabilities,
+                    status=status,
+                    last_heartbeat=last_heartbeat,
+                    missed_heartbeats=missed_heartbeats,
+                    active_tasks=active_tasks,
+                    max_concurrency=max_concurrency,
                 )
                 conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 if self._conn is None:
                     conn.close()
@@ -312,34 +534,19 @@ class FederationMeshStorage:
         with self._lock:
             conn = self._get_connection()
             try:
-                existing = conn.execute(
-                    "SELECT fencing_token FROM mesh_task_leases WHERE task_id = ?;",
-                    (task_id,),
-                ).fetchone()
-                if existing is not None and fencing_token <= int(existing["fencing_token"]):
-                    raise ValueError(
-                        f"Stale fencing token {fencing_token} <= {existing['fencing_token']} for '{task_id}'."
-                    )
-                conn.execute(
-                    """
-                    INSERT INTO mesh_task_leases (
-                        task_id, node_id, fencing_token, required_capabilities, assigned_at
-                    ) VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(task_id) DO UPDATE SET
-                        node_id = excluded.node_id,
-                        fencing_token = excluded.fencing_token,
-                        required_capabilities = excluded.required_capabilities,
-                        assigned_at = excluded.assigned_at;
-                    """,
-                    (
-                        task_id,
-                        node_id,
-                        fencing_token,
-                        json.dumps(required_capabilities),
-                        assigned_at,
-                    ),
+                self._begin_immediate(conn)
+                self._upsert_mesh_lease_locked(
+                    conn,
+                    task_id=task_id,
+                    node_id=node_id,
+                    fencing_token=fencing_token,
+                    required_capabilities=required_capabilities,
+                    assigned_at=assigned_at,
                 )
                 conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 if self._conn is None:
                     conn.close()
@@ -364,6 +571,141 @@ class FederationMeshStorage:
             "required_capabilities": json.loads(row["required_capabilities"]),
             "assigned_at": float(row["assigned_at"]),
         }
+
+    def list_mesh_leases(self) -> list[dict[str, object]]:
+        """List all active mesh task leases ordered by monotonic fencing token."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT task_id, node_id, fencing_token, required_capabilities, assigned_at
+                    FROM mesh_task_leases
+                    ORDER BY fencing_token ASC;
+                    """
+                ).fetchall()
+            finally:
+                if self._conn is None:
+                    conn.close()
+        return [
+            {
+                "task_id": str(r["task_id"]),
+                "node_id": str(r["node_id"]),
+                "fencing_token": int(r["fencing_token"]),
+                "required_capabilities": json.loads(r["required_capabilities"]),
+                "assigned_at": float(r["assigned_at"]),
+            }
+            for r in rows
+        ]
+
+    def delete_mesh_lease(self, task_id: str) -> bool:
+        """Delete a mesh task lease without ever lowering the persisted fencing counter."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                self._begin_immediate(conn)
+                deleted = self._delete_mesh_lease_locked(conn, task_id)
+                conn.commit()
+                return deleted
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                if self._conn is None:
+                    conn.close()
+
+    def commit_mesh_lease(
+        self,
+        task_id: str,
+        node_id: str | None = None,
+        *,
+        active_tasks: int | None = None,
+        last_heartbeat: float | None = None,
+        missed_heartbeats: int | None = None,
+        status: str | None = None,
+    ) -> bool:
+        """Atomically preserve fencing counter, delete a committed lease, and update its peer."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                self._begin_immediate(conn)
+                deleted = self._delete_mesh_lease_locked(conn, task_id)
+                if node_id is not None:
+                    assignments: list[str] = []
+                    params: list[object] = []
+                    if active_tasks is not None:
+                        assignments.append("active_tasks = ?")
+                        params.append(active_tasks)
+                    if last_heartbeat is not None:
+                        assignments.append("last_heartbeat = ?")
+                        params.append(last_heartbeat)
+                    if missed_heartbeats is not None:
+                        assignments.append("missed_heartbeats = ?")
+                        params.append(missed_heartbeats)
+                    if status is not None:
+                        assignments.append("status = ?")
+                        params.append(status)
+                    if assignments:
+                        params.append(node_id)
+                        conn.execute(
+                            f"UPDATE mesh_peers SET {', '.join(assignments)} WHERE node_id = ?;",
+                            tuple(params),
+                        )
+                conn.commit()
+                return deleted
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                if self._conn is None:
+                    conn.close()
+
+    def atomic_update(
+        self,
+        *,
+        peers: Sequence[Mapping[str, Any]] = (),
+        leases: Sequence[Mapping[str, Any]] = (),
+        deleted_lease_ids: Sequence[str] = (),
+        fencing_counter: int | None = None,
+    ) -> None:
+        """Apply peer upserts, lease upserts/deletions, and counter advance in one transaction."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                self._begin_immediate(conn)
+                for peer in peers:
+                    self._upsert_mesh_peer_locked(
+                        conn,
+                        node_id=str(peer["node_id"]),
+                        tenant_id=str(peer["tenant_id"]),
+                        endpoint=str(peer["endpoint"]),
+                        capabilities=list(peer["capabilities"]),
+                        status=str(peer["status"]),
+                        last_heartbeat=float(peer["last_heartbeat"]),
+                        missed_heartbeats=int(peer.get("missed_heartbeats", 0)),
+                        active_tasks=int(peer.get("active_tasks", 0)),
+                        max_concurrency=int(peer.get("max_concurrency", 10)),
+                    )
+                for lease in leases:
+                    self._upsert_mesh_lease_locked(
+                        conn,
+                        task_id=str(lease["task_id"]),
+                        node_id=str(lease["node_id"]),
+                        fencing_token=int(lease["fencing_token"]),
+                        required_capabilities=list(lease["required_capabilities"]),
+                        assigned_at=float(lease["assigned_at"]),
+                    )
+                for task_id in deleted_lease_ids:
+                    self._delete_mesh_lease_locked(conn, task_id)
+                if fencing_counter is not None:
+                    self._advance_fencing_counter_locked(conn, fencing_counter)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                if self._conn is None:
+                    conn.close()
 
     # ── Blinded Merkle Lineage Nodes ─────────────────────────────────────────
 
