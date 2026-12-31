@@ -93,6 +93,12 @@ services:
       api:
         condition: service_healthy
     environment: *atlas_environment
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; data = Path('/proc/1/cmdline').read_bytes(); assert b'atlas' in data and b'worker' in data"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     deploy:
       resources:
         limits:

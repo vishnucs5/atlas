@@ -60,6 +60,14 @@ services:
       - "127.0.0.1:4317:4317" # OTLP gRPC receiver
       - "127.0.0.1:4318:4318" # OTLP HTTP receiver
       - "127.0.0.1:8889:8889" # Prometheus metrics exporter
+    # FROM scratch image (no shell/wget/curl); validate binary + config directly
+    # until health_check extension (port 13133) + external probe or helper binary are enabled.
+    healthcheck:
+      test: ["CMD", "/otelcol-contrib", "validate", "--config=/etc/otelcol-contrib/config.yaml"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     networks:
       - atlas_internal
 
@@ -72,6 +80,12 @@ services:
       - atlas_prometheus_data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - atlas_internal
 
@@ -88,6 +102,12 @@ services:
       - atlas_grafana_data:/var/lib/grafana
     depends_on:
       - prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     networks:
       - atlas_internal
 
@@ -175,6 +195,12 @@ services:
       - ATLAS_EVAL_WEIGHT_USER_FEEDBACK=${ATLAS_EVAL_WEIGHT_USER_FEEDBACK:-}
     volumes:
       - atlas_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; data = Path('/proc/1/cmdline').read_bytes(); assert b'atlas' in data and b'worker' in data"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     networks:
       - atlas_internal
 

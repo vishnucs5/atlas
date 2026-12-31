@@ -83,6 +83,12 @@ services:
     volumes:
       - atlas_data:/data
     command: ["atlas", "worker", "run", "--capabilities", "desktop,browser", "--heartbeat-interval", "5.0", "--poll-interval", "1.0"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; data = Path('/proc/1/cmdline').read_bytes(); assert b'atlas' in data and b'worker' in data"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
 volumes:
   atlas_data:

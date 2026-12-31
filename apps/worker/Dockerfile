@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.12.13 /uv /uvx /bin/
 
 COPY pyproject.toml uv.lock ./
 COPY packages ./packages
@@ -66,6 +66,12 @@ COPY --from=builder --chown=atlas:atlas /build/migrations /app/migrations
 COPY --from=builder --chown=atlas:atlas /build/pyproject.toml /app/pyproject.toml
 
 USER atlas
+
+# Opt-in Playwright Chromium install (kept off by default for lean, arm64-safe builds)
+ARG INSTALL_PLAYWRIGHT_BROWSER=false
+RUN if [ "$INSTALL_PLAYWRIGHT_BROWSER" = "true" ]; then \
+        python -m playwright install chromium; \
+    fi
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
     CMD python -c "from pathlib import Path; assert b'atlas' in Path('/proc/1/cmdline').read_bytes()"
