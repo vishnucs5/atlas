@@ -36,9 +36,9 @@
 
 | Artifact | SHA-256 |
 | :--- | :--- |
-| `atlas_cli-0.18.0-py3-none-any.whl` | `89d9d78278a05769f5ddcd3c92a0f81cbcfb9f945533d6465b47b7de7ea64a59` |
-| `atlas_cli-0.18.0.tar.gz` | `3201f930574f7d441b6176e6cf5aeaca9ed3f32591db25ca868d29989b664e99` |
-| `atlas-cli-sbom.json` | `5a5c6e3e2b962683fe4a90ef393a529fb96a96d7c53ae8c76a421b9338a3d88a` |
+| `atlas_cli-0.18.0-py3-none-any.whl` | `6eeccbd271cb3200bee2d2c23ae60d2ff46a3cac9abc14e5a5ba73eae9d17834` |
+| `atlas_cli-0.18.0.tar.gz` | `c4925b91b1911f4f2fe08e66688927cffb579ced1e61e880593ed1486e0ae1f5` |
+| `atlas-cli-sbom.json` | `bd3f7f83cca051018ab65851213807fbcefeb65af5bfde5311c673d34aebeb41` |
 | `benchmark_results.json` | `223ea0803d11ca16105a4c4223cbc65b657da304160a1621fe182740734496e9` |
 
 ---

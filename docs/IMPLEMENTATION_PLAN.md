@@ -1,5 +1,15 @@
 # Master Implementation Plan
 
+## Release Candidate v0.18.0 Stage-3 Final Hardening (COMPLETE)
+
+- [x] Cherry-pick verified stage-3 commits: `7ef99d3` (`otel-worker` from `7b3c57c`), `91bb7b3` (`pg-lock` from `fe2416a`).
+- [x] Enable OTel Collector `health_check` extension on internal `:13133` (`deploy/otel/otel-collector-config.yml`, unpublished in `docker-compose.prod.yml`).
+- [x] Align `apps/worker/Dockerfile` default capabilities with `INSTALL_PLAYWRIGHT_BROWSER` and preserve `ENTRYPOINT [..., "--"]` with `"$@"` forwarding so `test_pr01_multistage_container_builds` passes (verified 6/6 shell cases via `sh.EXE`).
+- [x] Serialize PostgreSQL migrations in `PostgresProcessStorage.initialize()` with session-level `pg_advisory_lock` / `pg_advisory_unlock` (key `1917486375898166946`, secret-safe `error_type` logging, 11 unit tests + live `embedded_postgres` integration tests).
+- [x] Rebuild `dist/atlas_cli-0.18.0*`, regenerate CycloneDX v1.5 SBOM (82 components) & `SHA256SUMS.txt` (mirrored to `reports/release/`), and update SHA-256 table in `docs/RELEASE_NOTES_v0.18.0.md`.
+- [x] Verify: `ruff check .` PASS, `ruff format --check .` clean (782 files), `run_agent_evals.py` 5/5 PASS, targeted pytest 75/75 PASS (4 warnings), clean-venv wheel smoke test PASS (`ATLAS v0.18.0`, `federation --help`, `mesh --help`).
+- [ ] Environment-only follow-up: run runtime Docker build, OTel `:13133` live probe, and container healthcheck test on a target host with Docker daemon.
+
 ## Release Candidate v0.18.0 Stage-2 Hardening & Integration (COMPLETE)
 
 - [x] Cherry-pick verified stage-2 commits: `b0c5b57` (`mig-tracker` from `2e6c18a`), `3a3dacd` (`fed-hardening` from `aba7c55`), `7086ffb` (`ops-hardening` from `962860a`).

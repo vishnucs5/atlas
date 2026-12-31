@@ -79,4 +79,4 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
 
 # Derive default capabilities from INSTALL_PLAYWRIGHT_BROWSER without advertising
 # browser when Chromium is absent; allow explicit runtime override via ATLAS_WORKER_CAPABILITIES.
-CMD ["sh", "-c", "caps=\"${ATLAS_WORKER_CAPABILITIES:-}\"; if [ -z \"$caps\" ]; then if [ \"${INSTALL_PLAYWRIGHT_BROWSER:-false}\" = \"true\" ]; then caps=desktop,browser; else caps=desktop; fi; fi; export ATLAS_WORKER_CAPABILITIES=\"$caps\"; exec atlas worker run --capabilities \"$caps\" --heartbeat-interval 5.0 --poll-interval 1.0"]
+ENTRYPOINT ["sh", "-c", "caps=\"${ATLAS_WORKER_CAPABILITIES:-}\"; if [ -z \"$caps\" ]; then if [ \"${INSTALL_PLAYWRIGHT_BROWSER:-false}\" = \"true\" ]; then caps=desktop,browser; else caps=desktop; fi; fi; export ATLAS_WORKER_CAPABILITIES=\"$caps\"; if [ \"$#\" -gt 0 ]; then exec atlas worker run \"$@\"; fi; exec atlas worker run --capabilities \"$caps\" --heartbeat-interval 5.0 --poll-interval 1.0", "--"]
