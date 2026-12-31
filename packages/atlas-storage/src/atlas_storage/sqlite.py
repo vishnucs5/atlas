@@ -12,6 +12,7 @@ from typing import Any
 from atlas_core.contracts.checkpoint import Checkpoint
 from atlas_core.contracts.event import EventType, ExecutionEvent
 from atlas_core.contracts.ledger import ActionExecutionRecord, ActionExecutionStatus
+from atlas_core.contracts.memory import MemoryEntry, MemoryScope
 from atlas_core.contracts.task import Task, TaskPriority, TaskStatus
 from atlas_core.contracts.worker import LeaseStatus, WorkerLease, WorkerRecord, WorkerStatus
 
@@ -22,6 +23,7 @@ from atlas_storage.interfaces import (
     CorruptedCheckpointError,
     EventStoreProtocol,
     LeaseExpiredError,
+    MemoryStoreProtocol,
     OptimisticLockError,
     SequenceCollisionError,
     StaleWorkerError,
@@ -136,6 +138,25 @@ CREATE TABLE IF NOT EXISTS worker_leases (
 );
 
 CREATE INDEX IF NOT EXISTS idx_leases_worker ON worker_leases(worker_id);
+
+CREATE TABLE IF NOT EXISTS memory_entries (
+    memory_id TEXT PRIMARY KEY,
+    memory_key TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    task_id TEXT,
+    agent_id TEXT,
+    contributor_id TEXT NOT NULL,
+    value TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    is_untrusted INTEGER NOT NULL DEFAULT 0,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    schema_version TEXT NOT NULL DEFAULT '1.0'
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_scope_task ON memory_entries(scope, task_id);
+CREATE INDEX IF NOT EXISTS idx_memory_scope_agent ON memory_entries(scope, agent_id);
 """
 
 
@@ -144,6 +165,7 @@ class SQLiteStorage(
     EventStoreProtocol,
     CheckpointStoreProtocol,
     ActionLedgerStoreProtocol,
+    MemoryStoreProtocol,
     WorkerStoreProtocol,
 ):
     """Event-sourced task storage, checkpoint, worker lease, and ledger engine powered by SQLite."""
@@ -930,8 +952,122 @@ class SQLiteStorage(
             return lease.generation == expected_generation
 
     # -------------------------------------------------------------------------
+    # MemoryStoreProtocol Implementation
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def _memory_id(key: str, scope: MemoryScope, task_id: str | None, agent_id: str | None) -> str:
+        return "|".join((scope.value, task_id or "", agent_id or "", key))
+
+    def save_memory_entry(self, entry: MemoryEntry) -> None:
+        memory_id = self._memory_id(entry.key, entry.scope, entry.task_id, entry.agent_id)
+        query = """
+        INSERT INTO memory_entries (
+            memory_id, memory_key, scope, task_id, agent_id, contributor_id, value,
+            created_at, updated_at, version, is_untrusted, metadata, schema_version
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(memory_id) DO UPDATE SET
+            contributor_id = excluded.contributor_id,
+            value = excluded.value,
+            updated_at = excluded.updated_at,
+            version = excluded.version,
+            is_untrusted = excluded.is_untrusted,
+            metadata = excluded.metadata,
+            schema_version = excluded.schema_version;
+        """
+        try:
+            value = json.dumps(entry.value)
+            metadata = json.dumps(entry.metadata)
+            with self._lock:
+                conn = self._get_connection()
+                conn.execute(
+                    query,
+                    (
+                        memory_id,
+                        entry.key,
+                        entry.scope.value,
+                        entry.task_id,
+                        entry.agent_id,
+                        entry.contributor_id,
+                        value,
+                        entry.created_at.isoformat(),
+                        entry.updated_at.isoformat(),
+                        entry.version,
+                        int(entry.is_untrusted),
+                        metadata,
+                        entry.schema_version,
+                    ),
+                )
+                conn.commit()
+        except (sqlite3.Error, TypeError, ValueError) as exc:
+            with self._lock:
+                self._get_connection().rollback()
+            raise StorageError(
+                f"Failed to save memory entry '{entry.key}': {type(exc).__name__}"
+            ) from exc
+
+    def get_memory_entry(
+        self, key: str, scope: MemoryScope, task_id: str | None = None, agent_id: str | None = None
+    ) -> MemoryEntry | None:
+        memory_id = self._memory_id(key, scope, task_id, agent_id)
+        try:
+            with self._lock:
+                row = (
+                    self._get_connection()
+                    .execute("SELECT * FROM memory_entries WHERE memory_id = ?;", (memory_id,))
+                    .fetchone()
+                )
+            return self._row_to_memory_entry(row) if row else None
+        except sqlite3.Error as exc:
+            raise StorageError(
+                f"Failed to retrieve memory entry '{key}': {type(exc).__name__}"
+            ) from exc
+
+    def list_memory_entries(
+        self, scope: MemoryScope, task_id: str | None = None, agent_id: str | None = None
+    ) -> list[MemoryEntry]:
+        filters = ["scope = ?"]
+        params: list[Any] = [scope.value]
+        if task_id is not None:
+            filters.append("task_id = ?")
+            params.append(task_id)
+        if agent_id is not None:
+            filters.append("agent_id = ?")
+            params.append(agent_id)
+        try:
+            with self._lock:
+                rows = (
+                    self._get_connection()
+                    .execute(
+                        f"SELECT * FROM memory_entries WHERE {' AND '.join(filters)} ORDER BY updated_at ASC;",
+                        params,
+                    )
+                    .fetchall()
+                )
+            return [self._row_to_memory_entry(row) for row in rows]
+        except sqlite3.Error as exc:
+            raise StorageError("Failed to list memory entries") from exc
+
+    # -------------------------------------------------------------------------
     # Helper Deserializers
     # -------------------------------------------------------------------------
+
+    @staticmethod
+    def _row_to_memory_entry(row: sqlite3.Row) -> MemoryEntry:
+        return MemoryEntry(
+            key=row["memory_key"],
+            value=json.loads(row["value"]),
+            scope=MemoryScope(row["scope"]),
+            task_id=row["task_id"],
+            agent_id=row["agent_id"],
+            contributor_id=row["contributor_id"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+            version=int(row["version"]),
+            is_untrusted=bool(row["is_untrusted"]),
+            metadata=json.loads(row["metadata"]),
+            schema_version=row["schema_version"],
+        )
 
     @staticmethod
     def _row_to_task(row: sqlite3.Row) -> Task:

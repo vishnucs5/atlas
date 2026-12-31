@@ -27,6 +27,11 @@ logger = get_logger("atlas.api")
 API_VERSION = "0.1.0"
 
 
+def _is_postgres_database_url(value: str | None) -> bool:
+    """Return whether a configured storage URL names a supported PostgreSQL backend."""
+    return bool(value and value.startswith(("postgresql://", "postgres://")))
+
+
 def _cors_origins_from_environment() -> list[str]:
     """Read explicit browser origins and reject permissive CORS in production."""
     configured = os.getenv("ATLAS_CORS_ORIGINS", "")
@@ -44,9 +49,14 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing ATLAS API service", extra={"version": API_VERSION})
     db_url = os.getenv("ATLAS_DATABASE_URL")
     db_path = os.getenv("ATLAS_DB_PATH", ":memory:")
+    is_production = os.getenv("ATLAS_ENV", "development").lower() == "production"
+    if is_production and not _is_postgres_database_url(db_url):
+        raise RuntimeError(
+            "ATLAS_DATABASE_URL must be a PostgreSQL connection URL when ATLAS_ENV=production."
+        )
     storage: Any = None
     try:
-        if db_url and (db_url.startswith("postgresql://") or db_url.startswith("postgres://")):
+        if _is_postgres_database_url(db_url):
             from atlas_storage.postgres import PostgresStorage
 
             storage = PostgresStorage(db_url)
@@ -66,10 +76,13 @@ async def lifespan(app: FastAPI):
         app.state.runtime = runtime
         logger.info("ProductionRuntime initialized successfully")
     except Exception as exc:
-        logger.error("Failed to initialize storage or runtime", extra={"error": str(exc)})
+        logger.error(
+            "Failed to initialize storage or runtime",
+            extra={"error_type": type(exc).__name__},
+        )
         app.state.storage = None
         app.state.runtime = None
-        if db_url and (db_url.startswith("postgresql://") or db_url.startswith("postgres://")):
+        if _is_postgres_database_url(db_url):
             # Never silently swallow PostgreSQL failure when explicitly configured
             raise
 
@@ -80,14 +93,18 @@ async def lifespan(app: FastAPI):
         try:
             await runtime.shutdown()
         except Exception as exc:
-            logger.error("Failed to cleanly shut down runtime", extra={"error": str(exc)})
+            logger.error(
+                "Failed to cleanly shut down runtime", extra={"error_type": type(exc).__name__}
+            )
 
     storage = getattr(app.state, "storage", None)
     if storage is not None and hasattr(storage, "close"):
         try:
             storage.close()
         except Exception as exc:
-            logger.error("Failed to close storage backend", extra={"error": str(exc)})
+            logger.error(
+                "Failed to close storage backend", extra={"error_type": type(exc).__name__}
+            )
     logger.info("Shutting down ATLAS API service")
 
 

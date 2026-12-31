@@ -2,36 +2,21 @@
 
 import asyncio
 import logging
-import os
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from atlas_browser.desktop import DesktopDriver
-from atlas_browser.registry import DriverRegistry
-from atlas_coordination.action_ledger import ActionLedger
 from atlas_coordination.approval_manager import ApprovalManager
 from atlas_coordination.artifact_manager import ArtifactManager
 from atlas_coordination.checkpoint_manager import CheckpointManager
-from atlas_coordination.lease_manager import WorkerLeaseManager
-from atlas_coordination.reconciler import EnvironmentReconciler
 from atlas_coordination.recovery_coordinator import RecoveryCoordinator
 from atlas_coordination.scheduler import WorkerScheduler
-from atlas_coordination.worker_registry import WorkerRegistryManager
 from atlas_core.contracts.event import EventType, ExecutionEvent
-from atlas_core.contracts.model import (
-    ModelCapabilities,
-    ModelRequest,
-    ModelResponse,
-    ProviderHealth,
-)
 from atlas_core.contracts.session import Session, SessionStatus
 from atlas_core.contracts.task import Task, TaskPriority, TaskRequest, TaskStatus
-from atlas_core.lifecycle.state_machine import TaskStateMachine
 from atlas_core.runtime.driver import ComputerDriver
 from atlas_core.runtime.interface import AtlasRuntime
-from atlas_models.adapter import ModelAdapter
 from atlas_models.router import ModelRouter
 from atlas_policy.firewall import ActionFirewall
 from atlas_storage.postgres import PostgresStorage
@@ -41,6 +26,7 @@ from atlas_verification.engine import VerificationEngine
 from atlas_agent.context import ContextManager
 from atlas_agent.loop import AutonomousAgentLoop
 from atlas_agent.planner import PlanBudget, StructuredPlanner
+from atlas_agent.runtime_builder import RuntimeSubsystemBuilder
 from atlas_agent.safety import SafetyEngine
 
 logger = logging.getLogger("atlas.runtime")
@@ -48,47 +34,6 @@ logger = logging.getLogger("atlas.runtime")
 
 class QueueBackpressureError(Exception):
     """Raised when the runtime task queue exceeds capacity, signaling HTTP 429/503 backpressure."""
-
-
-class HermeticFallbackAdapter(ModelAdapter):
-    """Hermetic local fallback adapter used in unit tests when ATLAS_HERMETIC_TEST=1."""
-
-    @property
-    def name(self) -> str:
-        return "atlas:hermetic-default"
-
-    def get_capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(
-            model_name="hermetic-default",
-            provider="atlas",
-            vision=True,
-            tool_calling=True,
-            structured_output=True,
-            streaming=True,
-            context_window=32768,
-            max_output_tokens=4096,
-        )
-
-    async def complete(self, request: ModelRequest) -> ModelResponse:
-        obj_text = ""
-        for m in request.messages:
-            if m.content:
-                obj_text += str(m.content) + " "
-
-        content = f"Task objective processed and verified successfully: {obj_text.strip()[:120] if obj_text.strip() else 'Objective completed.'}"
-
-        return ModelResponse(
-            response_id=f"res_{uuid.uuid4().hex[:8]}",
-            request_id=request.request_id,
-            model_name="hermetic-default",
-            content=content,
-        )
-
-    async def stream(self, request: ModelRequest):
-        yield "Task objective processed successfully."
-
-    async def health_check(self) -> ProviderHealth:
-        return ProviderHealth(status="ok", provider="atlas", latency_ms=1.0)
 
 
 class ProductionRuntime(AtlasRuntime):
@@ -126,164 +71,25 @@ class ProductionRuntime(AtlasRuntime):
         self.max_concurrent_tasks = max_concurrent_tasks
         self.max_queue_depth = max_queue_depth
         self.task_timeout_seconds = task_timeout_seconds
-
-        # Storage & persistence
-        self.storage = storage or SQLiteStorage(":memory:")
-        self.storage.initialize()
-
-        # Drivers & multi-driver routing
-        if driver is not None:
-            self.driver = driver
-        else:
-            registry = DriverRegistry()
-            registry.register("desktop", DesktopDriver(), is_default=True)
-            try:
-                from atlas_browser.driver import PlaywrightBrowserDriver
-
-                registry.register("browser", PlaywrightBrowserDriver())
-            except Exception:
-                pass
-            self.driver = registry
-
-        # Policy & Safety
-        self.firewall = action_firewall or ActionFirewall()
-        self.safety = safety_engine or SafetyEngine()
-        self.verification = verification_engine or VerificationEngine()
-
-        # Model routing & Planning
-        if model_router is not None:
-            self.router = model_router
-        elif os.environ.get("ATLAS_HERMETIC_TEST") == "1":
-            hermetic_adapter = HermeticFallbackAdapter()
-            self.router = ModelRouter(
-                free_only=True,
-                allowed_free_models={"hermetic-default", "openrouter/free"},
-                default_free_model="hermetic-default",
-            )
-            self.router.register_adapter(hermetic_adapter, priority=100)
-        else:
-            allowed_free_models: set[str] = set()
-            default_free_model = os.environ.get("ATLAS_DEFAULT_MODEL")
-            from atlas_models.credentials import get_credential
-            from atlas_models.free_inventory import load_cached_free_ids, load_selected_model
-
-            if not default_free_model:
-                try:
-                    default_free_model = load_selected_model()
-                except ValueError:
-                    logger.exception(
-                        "ATLAS model configuration is malformed; using the safe OpenRouter Free default."
-                    )
-                    default_free_model = "openrouter/free"
-
-            self.router = ModelRouter(
-                free_only=True,
-                allowed_free_models=allowed_free_models,
-                default_free_model=default_free_model,
-            )
-
-            openrouter_key = get_credential("openrouter")
-            if openrouter_key:
-                from atlas_models.adapters.openai_compatible import OpenAICompatibleAdapter
-
-                openrouter_adapter = OpenAICompatibleAdapter(
-                    model_name="openrouter/free",
-                    base_url="https://openrouter.ai/api/v1",
-                    api_key=openrouter_key,
-                    provider_name="openrouter",
-                )
-                self.router.register_adapter(openrouter_adapter, priority=100)
-                allowed_free_models.add("openrouter/free")
-                try:
-                    discovered_ids = load_cached_free_ids()
-                except ValueError:
-                    logger.exception(
-                        "Ignoring malformed OpenRouter free inventory cache; exact free route remains available."
-                    )
-                    discovered_ids = ()
-                from atlas_models.openrouter_free import OpenRouterFreeAdapter
-
-                for discovered_model_id in discovered_ids:
-                    self.router.register_adapter(
-                        OpenRouterFreeAdapter(
-                            model_name=discovered_model_id,
-                            base_url="https://openrouter.ai/api/v1",
-                            api_key=openrouter_key,
-                            provider_name="openrouter",
-                        ),
-                        priority=90,
-                    )
-                    allowed_free_models.add(discovered_model_id)
-
-            gemini_key = get_credential("google")
-            gemini_attested = os.environ.get("ATLAS_GEMINI_FREE_TIER_ATTESTED") == "1"
-            if gemini_key and gemini_attested:
-                from atlas_models.adapters.gemini import GeminiAdapter
-
-                for model_id in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
-                    self.router.register_adapter(
-                        GeminiAdapter(model_name=model_id, api_key=gemini_key), priority=50
-                    )
-                    allowed_free_models.add(model_id)
-            cloudflare_token = get_credential("cloudflare")
-            cloudflare_account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-            cloudflare_attested = os.environ.get("ATLAS_CLOUDFLARE_WORKERS_FREE_ATTESTED") == "1"
-            if cloudflare_token and cloudflare_account_id and cloudflare_attested:
-                from atlas_models.adapters.cloudflare import CloudflareWorkersAIAdapter
-
-                cloudflare_model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-                self.router.register_adapter(
-                    CloudflareWorkersAIAdapter(
-                        api_token=cloudflare_token,
-                        account_id=cloudflare_account_id,
-                        model_name=cloudflare_model,
-                    ),
-                    priority=40,
-                )
-                allowed_free_models.add(cloudflare_model)
-            self.router.allowed_free_models = allowed_free_models
-        self.planner = planner or StructuredPlanner()
-        self.context_mgr = context_manager or ContextManager()
-        self.state_machine = TaskStateMachine()
-
-        # Coordination & Operational Governance
-        self.approval_mgr = approval_manager or ApprovalManager()
-        self.artifact_mgr = artifact_manager or ArtifactManager(base_dir=artifacts_dir)
-        self.checkpoint_mgr = checkpoint_manager or CheckpointManager(
-            checkpoint_store=self.storage,
-            event_store=self.storage,
-        )
-        self.worker_registry = WorkerRegistryManager(worker_store=self.storage)
-        self.lease_mgr = WorkerLeaseManager(worker_store=self.storage)
-        self.action_ledger = ActionLedger(store=self.storage)
-        self.reconciler = EnvironmentReconciler()
-        self.recovery_coord = recovery_coordinator or RecoveryCoordinator(
-            checkpoint_manager=self.checkpoint_mgr,
-            action_ledger=self.action_ledger,
-            reconciler=self.reconciler,
-            lease_manager=self.lease_mgr,
-            firewall=self.firewall,
-            task_store=self.storage,
-            event_store=self.storage,
-        )
-        self.scheduler = worker_scheduler or WorkerScheduler(
-            registry=self.worker_registry,
-            lease_manager=self.lease_mgr,
-        )
-
-        # Autonomous Agent Loop
-        self.loop = agent_loop or AutonomousAgentLoop(
-            model_router=self.router,
-            action_firewall=self.firewall,
-            driver=self.driver,
-            verification_engine=self.verification,
-            event_store=self.storage,
-            task_state_machine=self.state_machine,
-            planner=self.planner,
-            context_manager=self.context_mgr,
-            safety_engine=self.safety,
-            approval_manager=self.approval_mgr,
-        )
+        self._subsystems = RuntimeSubsystemBuilder(
+            storage=storage,
+            driver=driver,
+            model_router=model_router,
+            action_firewall=action_firewall,
+            verification_engine=verification_engine,
+            approval_manager=approval_manager,
+            artifact_manager=artifact_manager,
+            checkpoint_manager=checkpoint_manager,
+            recovery_coordinator=recovery_coordinator,
+            worker_scheduler=worker_scheduler,
+            planner=planner,
+            context_manager=context_manager,
+            safety_engine=safety_engine,
+            agent_loop=agent_loop,
+            artifacts_dir=artifacts_dir,
+        ).build()
+        for name, component in vars(self._subsystems).items():
+            setattr(self, name, component)
 
         # Runtime active states
         self._sessions: dict[str, Session] = {}
@@ -315,8 +121,11 @@ class ProductionRuntime(AtlasRuntime):
         if hasattr(self.storage, "close"):
             try:
                 self.storage.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Failed to close storage during runtime shutdown (%s)",
+                    type(exc).__name__,
+                )
         self._initialized = False
 
     # -------------------------------------------------------------------------
@@ -470,8 +279,12 @@ class ProductionRuntime(AtlasRuntime):
                 loop_task.cancel()
                 try:
                     await loop_task
-                except (asyncio.CancelledError, Exception):
+                except asyncio.CancelledError:
                     pass
+                except Exception as exc:
+                    logger.warning(
+                        "Timed-out agent loop failed while cancelling (%s)", type(exc).__name__
+                    )
                 await self._transition_task(
                     task,
                     TaskStatus.FAILED,
@@ -483,8 +296,12 @@ class ProductionRuntime(AtlasRuntime):
                 loop_task.cancel()
                 try:
                     await loop_task
-                except (asyncio.CancelledError, Exception):
+                except asyncio.CancelledError:
                     pass
+                except Exception as exc:
+                    logger.warning(
+                        "Cancelled agent loop failed while unwinding (%s)", type(exc).__name__
+                    )
                 raise
 
             # Check if task paused for human approval
@@ -503,7 +320,10 @@ class ProductionRuntime(AtlasRuntime):
                     task.current_checkpoint_id = chk.checkpoint_id
                     self.storage.save_task(task)
                 except Exception as cp_err:
-                    logger.warning("Checkpoint generation failed during approval pause: %s", cp_err)
+                    logger.warning(
+                        "Checkpoint generation failed during approval pause (%s)",
+                        type(cp_err).__name__,
+                    )
                 return task
 
             # Completed normally (loop transitions through VERIFYING -> COMPLETED)
@@ -519,7 +339,10 @@ class ProductionRuntime(AtlasRuntime):
                     )
                     task.current_checkpoint_id = chk.checkpoint_id
                 except Exception as cp_err:
-                    logger.warning("Checkpoint generation failed during completion: %s", cp_err)
+                    logger.warning(
+                        "Checkpoint generation failed during completion (%s)",
+                        type(cp_err).__name__,
+                    )
                 self.storage.save_task(task)
                 return task
 
@@ -527,16 +350,20 @@ class ProductionRuntime(AtlasRuntime):
             return task
 
         except Exception as exc:
-            logger.exception("Error executing task '%s': %s", task.task_id, exc)
+            logger.error("Error executing task '%s' (%s)", task.task_id, type(exc).__name__)
             if task.status not in (TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.COMPLETED):
                 try:
                     await self._transition_task(
                         task,
                         TaskStatus.FAILED,
                         session_id=session.session_id,
-                        reason=f"Execution error: {exc}",
+                        reason=f"Execution error: {type(exc).__name__}",
                     )
-                except Exception:
+                except Exception as transition_error:
+                    logger.error(
+                        "Task failure transition could not be persisted (%s)",
+                        type(transition_error).__name__,
+                    )
                     task.status = TaskStatus.FAILED
                     self.storage.save_task(task)
             return task
@@ -562,8 +389,12 @@ class ProductionRuntime(AtlasRuntime):
                 bg_task.cancel()
                 try:
                     await bg_task
-                except (asyncio.CancelledError, Exception):
+                except asyncio.CancelledError:
                     pass
+                except Exception as exc:
+                    logger.warning(
+                        "Background task failed while cancelling (%s)", type(exc).__name__
+                    )
 
         session = self._sessions.get(task_id)
         sess_id = session.session_id if session else None

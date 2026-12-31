@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from atlas_coding.engine import CodingEngine
-from atlas_models.router import PaidRoutingBlockedError
+from atlas_models.router import ModelInvocationError, PaidRoutingBlockedError
 
 from atlas_cli.adapters.client import AtlasClient
 from atlas_cli.conversation.composer import PromptComposer, SlashCommandDispatcher
@@ -181,19 +181,17 @@ class ConversationApp:
             response = asyncio.run(router.complete(request, fallback=False))
         except Exception as exc:
             cause = exc.__cause__ or exc
-            cause_str = str(cause)
-            if "AUTHENTICATION" in cause_str or "denied" in cause_str.lower():
+            provider_error = cause if isinstance(cause, ModelInvocationError) else None
+            if provider_error and provider_error.kind == "AUTHENTICATION":
                 detail = "provider denied inference access"
-            elif (
-                "RATE_LIMIT" in cause_str or "429" in cause_str or "rate limit" in cause_str.lower()
-            ):
+            elif provider_error and provider_error.kind == "RATE_LIMIT":
                 detail = "provider rate limit reached"
-            elif "TIMEOUT" in cause_str or "timed out" in cause_str.lower():
+            elif provider_error and provider_error.kind == "TIMEOUT":
                 detail = "request timed out"
+            elif provider_error and provider_error.kind == "UNAVAILABLE":
+                detail = "provider is temporarily unavailable"
             elif "FreeModelPriceChangedError" in type(cause).__name__:
                 detail = "model pricing changed from free"
-            elif isinstance(exc, PaidRoutingBlockedError) and exc.__cause__:
-                detail = f"provider error: {exc.__cause__}"
             elif isinstance(exc, PaidRoutingBlockedError):
                 detail = str(exc)
             else:

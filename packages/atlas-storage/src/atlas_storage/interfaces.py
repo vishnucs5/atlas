@@ -6,6 +6,7 @@ from typing import Any, Protocol, runtime_checkable
 from atlas_core.contracts.checkpoint import Checkpoint
 from atlas_core.contracts.event import ExecutionEvent
 from atlas_core.contracts.ledger import ActionExecutionRecord, ActionExecutionStatus
+from atlas_core.contracts.memory import MemoryEntry, MemoryScope
 from atlas_core.contracts.task import Task, TaskStatus
 from atlas_core.contracts.worker import WorkerLease, WorkerRecord, WorkerStatus
 
@@ -44,6 +45,34 @@ class CheckpointNotFoundError(StorageError):
 
 class ActionNotFoundError(StorageError):
     """Raised when an operation targets a nonexistent action ledger record."""
+
+
+@runtime_checkable
+class MemoryStoreProtocol(Protocol):
+    """Protocol for durable, scoped multi-agent memory entries."""
+
+    def save_memory_entry(self, entry: MemoryEntry) -> None:
+        """Persist a scoped memory entry using its natural identity and version."""
+        ...
+
+    def get_memory_entry(
+        self,
+        key: str,
+        scope: MemoryScope,
+        task_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> MemoryEntry | None:
+        """Read a scoped memory entry by its access-boundary identity."""
+        ...
+
+    def list_memory_entries(
+        self,
+        scope: MemoryScope,
+        task_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> list[MemoryEntry]:
+        """List scoped entries visible inside one explicit memory partition."""
+        ...
 
 
 @runtime_checkable

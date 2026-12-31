@@ -1,5 +1,17 @@
 # Master Implementation Plan
 
+## Reliability Hardening (In Progress)
+
+- [x] Make DNS resolution uncertainty fail closed in Action Firewall network validation.
+- [x] Normalize provider failures at the ModelRouter boundary without surfacing upstream bodies or credential fragments.
+- [x] Reject production API startup without an explicit PostgreSQL database URL.
+- [x] Persist scoped orchestration memory through the existing storage contract and inject it into API orchestration.
+- [x] Verified focused security, router, memory, API, and full regression suites (1,086 tests passed), plus Ruff lint/format and diff checks.
+- [x] Add and run a versioned deterministic agent evaluation manifest before release.
+- [x] Refactor ProductionRuntime construction into a subsystem builder while preserving its public lifecycle API and Action Firewall ownership.
+- [x] Add configurable `EvaluationWeights` (`explicit > env > config > defaults`) with fail-closed validation and unit coverage (`tests/unit/test_evaluation_weights.py`).
+- [x] Remove plaintext legacy model credential compatibility and rotate any credential that was exposed before removal.
+
 ## Overview
 
 This document tracks the phased implementation roadmap for ATLAS (Autonomous Task & Lifecycle Automation System).
@@ -1062,6 +1074,7 @@ This document tracks the phased implementation roadmap for ATLAS (Autonomous Tas
 - [x] Deploy all 23 database tables, migrations 001–018, and role privileges directly to Supabase (`xztsxwlxbtiwvhcygttn`).
 - [x] Add a VM deploy script that requires owner-only secret-file permissions, validates the complete Compose configuration, and verifies public HTTPS readiness before success.
 - [x] Document a no-custom-domain preview path using an IP-derived `sslip.io` hostname, without weakening TLS or exposing data services.
+- [x] Add a deployment preflight gate and Oracle Always Free runbook: reject missing secrets, weak file permissions, inadequate VM memory/disk, and invalid Compose configuration before containers start.
 - [x] Create turnkey runtime supervisor (`scripts/run_cloud_stack.py`) for multi-process API & Worker orchestration with live healthz/readyz probes.
 
 ---

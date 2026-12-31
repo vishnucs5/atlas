@@ -21,9 +21,9 @@ compose_file="$script_dir/docker-compose.supabase.yml"
 [[ -f "$env_file" ]] || fail "Create $env_file from .env.supabase.example first."
 [[ -f "$compose_file" ]] || fail "Deployment manifest is missing: $compose_file"
 
-# The environment file contains production credentials and must not be group/world readable.
-permissions="$(stat -c '%a' "$env_file")"
-[[ "$permissions" == "600" ]] || fail "Set owner-only permissions first: chmod 600 $env_file"
+# Validate host resources, secret-file permissions, and required configuration
+# before starting any containers.
+ATLAS_ENV_FILE="$env_file" bash "$script_dir/preflight-vm.sh"
 
 atlas_domain="$(awk -F= '/^ATLAS_DOMAIN=/{sub(/^[^=]*=/, ""); print; exit}' "$env_file")"
 [[ -n "$atlas_domain" ]] || fail "ATLAS_DOMAIN is required in $env_file"

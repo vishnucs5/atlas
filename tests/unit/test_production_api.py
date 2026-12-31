@@ -1,15 +1,24 @@
 """Unit tests for production REST API endpoints, RBAC auth, SSE streaming, and dashboard."""
 
 import pytest
-from atlas_api.main import app
+from atlas_api.auth import reset_token_registry
+from atlas_api.main import _is_postgres_database_url, app
 from atlas_core.contracts.task import TaskPriority
 from atlas_storage.sqlite import SQLiteStorage
 from fastapi.testclient import TestClient
 
 
+def test_database_url_validation_accepts_only_postgres_for_production() -> None:
+    assert _is_postgres_database_url("postgresql://atlas:pass@db.example/atlas") is True
+    assert _is_postgres_database_url("postgres://atlas:pass@db.example/atlas") is True
+    assert _is_postgres_database_url("sqlite:///atlas.db") is False
+    assert _is_postgres_database_url(None) is False
+
+
 @pytest.fixture(autouse=True)
 def configure_test_storage():
     """Ensure test app has a freshly initialized in-memory SQLite backend."""
+    reset_token_registry()
     storage = SQLiteStorage(":memory:")
     storage.initialize()
     app.state.storage = storage
@@ -23,6 +32,7 @@ def configure_test_storage():
         finally:
             app.state.storage = None
             app.state.runtime = None
+        reset_token_registry()
 
 
 def test_auth_rbac_enforcement() -> None:

@@ -11,7 +11,7 @@ from atlas_coordination.artifact_manager import ArtifactManager, ArtifactSecurit
 from atlas_coordination.checkpoint_manager import redact_secrets
 from atlas_core.contracts.action import ComputerAction
 from atlas_core.contracts.policy import PolicyDecisionType, RiskLevel
-from atlas_policy.firewall import ActionFirewall, is_ip_restricted
+from atlas_policy.firewall import ActionFirewall, is_ip_restricted, resolve_and_validate_destination
 from fastapi.testclient import TestClient
 
 
@@ -37,14 +37,26 @@ def test_adv_01_dns_rebinding_attack_prevention():
         assert "restricted by network policy" in decision.reason.lower()
 
 
+def test_adv_01b_dns_resolution_failure_denies_outbound_destination():
+    """DNS errors are uncertain network state and must never bypass SSRF controls."""
+    with patch("socket.getaddrinfo", side_effect=OSError("resolver unavailable")):
+        restricted, reason = resolve_and_validate_destination("external.example")
+
+    assert restricted is True
+    assert reason == "destination resolution failed"
+
+
 def test_adv_02_redirect_chains_to_private_networks():
     """Verify that multi-hop redirects leading to internal endpoints are blocked."""
     firewall = ActionFirewall(block_private_networks=True, allow_localhost=False)
 
     original_url = "https://public-service.com/login"
 
-    # Hop 1 to another public URL -> Allowed
-    decision1 = firewall.validate_redirect(original_url, "https://auth.public-service.com/oauth")
+    # Hop 1 to another public URL -> Allowed when DNS proves it resolves publicly.
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 0, "", ("8.8.8.8", 443))]):
+        decision1 = firewall.validate_redirect(
+            original_url, "https://auth.public-service.com/oauth"
+        )
     assert decision1.decision == PolicyDecisionType.ALLOW
 
     # Hop 2 redirects to internal router / metadata endpoint -> Blocked

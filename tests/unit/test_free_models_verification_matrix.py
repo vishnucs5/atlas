@@ -37,7 +37,7 @@ from atlas_models.free_catalogue import (
     ModelEligibilityStatus,
     ModelEntry,
 )
-from atlas_models.router import ModelRouter, PaidRoutingBlockedError
+from atlas_models.router import ModelInvocationError, ModelRouter, PaidRoutingBlockedError
 
 
 # ==============================================================================
@@ -268,6 +268,29 @@ async def test_router_free_only_no_silent_fallback():
 
     assert primary.call_count == 1
     assert backup.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_router_sanitizes_provider_error_at_free_route_boundary():
+    """Raw adapter bodies stay chained for diagnostics but never enter the public error text."""
+    router = ModelRouter(free_only=True, allowed_free_models={"openrouter/free"})
+    adapter = MockStrictFreeAdapter(
+        "openrouter/free", fail_with=RuntimeError("502 upstream body includes secret-like data")
+    )
+    router.register_adapter(adapter)
+    request = ModelRequest(
+        request_id="req-sanitized",
+        task_id="task-sanitized",
+        model_name="openrouter/free",
+        messages=[ModelMessage(role="user", content="Hello")],
+    )
+
+    with pytest.raises(PaidRoutingBlockedError) as raised:
+        await router.complete(request, fallback=False)
+
+    assert "secret-like" not in str(raised.value)
+    assert isinstance(raised.value.__cause__, ModelInvocationError)
+    assert raised.value.__cause__.kind == "PROVIDER_ERROR"
 
 
 # ==============================================================================

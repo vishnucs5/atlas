@@ -12,12 +12,8 @@ from atlas_core.contracts.model import (
 
 
 def mask_credential(secret: str | None) -> str:
-    """Mask sensitive tokens or API keys for safe diagnostic reporting."""
-    if not secret:
-        return ""
-    if len(secret) <= 8:
-        return "***"
-    return f"{secret[:12]}...{secret[-4:]}"
+    """Return a non-reversible configured marker; never disclose token fragments."""
+    return "[configured]" if secret else ""
 
 
 class ModelAdapter(ABC):

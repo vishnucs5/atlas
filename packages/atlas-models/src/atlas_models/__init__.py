@@ -12,6 +12,8 @@ from atlas_models.router import (
     CircuitBreaker,
     CircuitState,
     CostTracker,
+    FreeRouteUnavailableError,
+    ModelInvocationError,
     ModelRouter,
 )
 
@@ -20,8 +22,10 @@ __all__ = [
     "CircuitBreaker",
     "CircuitState",
     "CostTracker",
+    "FreeRouteUnavailableError",
     "GeminiAdapter",
     "ModelAdapter",
+    "ModelInvocationError",
     "ModelRouter",
     "OllamaAdapter",
     "OpenAIAdapter",

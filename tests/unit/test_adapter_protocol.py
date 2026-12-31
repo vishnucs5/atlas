@@ -96,6 +96,6 @@ def test_mask_credential_helper():
     from atlas_models.adapter import mask_credential
 
     dummy_token = "sk-proj-" + "1234567890abcdef123456"
-    assert mask_credential(dummy_token) == "sk-proj-1234...3456"
-    assert mask_credential("short") == "***"
+    assert mask_credential(dummy_token) == "[configured]"
+    assert mask_credential("short") == "[configured]"
     assert mask_credential(None) == ""

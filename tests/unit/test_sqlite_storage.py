@@ -15,7 +15,12 @@ from atlas_storage.interfaces import (
     TaskNotFoundError,
     TaskStoreProtocol,
 )
-from atlas_storage.postgres import PostgresConfig, PostgresStorageSpec, PostgresTaskStoreInterface
+from atlas_storage.postgres import (
+    PostgresConfig,
+    PostgresStorageSpec,
+    PostgresTaskStoreInterface,
+    _safe_dsn_target,
+)
 from atlas_storage.sqlite import SQLiteStorage, SQLiteTaskStore
 
 
@@ -427,3 +432,11 @@ def test_postgres_storage_spec():
     interface = PostgresTaskStoreInterface(config=config)
     with pytest.raises(StorageError):
         interface.initialize()
+
+
+def test_postgres_diagnostic_target_redacts_credentials_and_query() -> None:
+    target = _safe_dsn_target(
+        "postgresql://atlas_user:never-log-this@db.example.test:5432/atlas?sslmode=require"
+    )
+    assert target == "db.example.test:5432/atlas"
+    assert "never-log-this" not in target

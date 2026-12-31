@@ -33,6 +33,9 @@ Before running the stack:
    ports 5432, 6379, or 8000.
 3. Install Docker Engine with the Docker Compose plugin on the Linux VM.
 
+For the Oracle Always Free VM profile, use
+[`ORACLE_ALWAYS_FREE.md`](ORACLE_ALWAYS_FREE.md).
+
 ### No custom domain yet
 
 For a no-cost preview address, use the VM's public IPv4 address with

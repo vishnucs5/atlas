@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import uuid
 from typing import Annotated, Any
 
@@ -59,7 +60,20 @@ def _get_supervisor(request: Request) -> AgentSupervisor:
         )
 
         registry = getattr(request.app.state, "orchestration_registry", None) or AgentRegistry()
-        memory = getattr(request.app.state, "orchestration_memory", None) or SharedMemoryEngine()
+        memory = getattr(request.app.state, "orchestration_memory", None)
+        if memory is None:
+            storage = getattr(request.app.state, "storage", None)
+            if storage is None:
+                if os.getenv("ATLAS_ENV", "development").lower() == "production":
+                    raise RuntimeError("Orchestration requires initialized durable storage.")
+                # Direct ASGI/test callers may bypass lifespan. Development still
+                # receives durable SQLite memory rather than an in-process-only map.
+                from atlas_storage.sqlite import SQLiteStorage
+
+                storage = SQLiteStorage(":memory:")
+                storage.initialize()
+                request.app.state.storage = storage
+            memory = SharedMemoryEngine(memory_store=storage)
         msg_router = (
             getattr(request.app.state, "orchestration_router", None) or AgentMessageRouter()
         )

@@ -14,6 +14,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "default_mode": "minimal",
     "auto_approve_safe": False,
     "theme": "dark",
+    "evaluation_weights": {
+        "functional": 0.40,
+        "efficiency": 0.20,
+        "reliability": 0.20,
+        "compliance": 0.20,
+        "user_feedback_blend": 0.20,
+    },
 }
 
 

@@ -1,5 +1,22 @@
 # Project Status: ATLAS
 
+## Reliability Hardening — In Progress
+
+**Date:** 2026-12-06
+
+- [x] Changed Action Firewall DNS resolution failures to deny outbound destinations rather than allow unresolved hosts.
+- [x] Added typed, sanitized model-provider failure classification; free-only routes remain blocked from paid fallback.
+- [x] Required PostgreSQL-backed `ATLAS_DATABASE_URL` for production API startup; development retains explicit SQLite support.
+- [x] Added durable task-, agent-, and project-scoped orchestration memory contracts and SQLite/PostgreSQL persistence.
+- [x] Removed credential-fragment diagnostics and replaced silent credential/runtime recovery paths with structured, secret-safe failure logging.
+- [x] Verified with the full regression suite: 1,086 tests passed; Ruff lint, formatting, and diff validation passed. Windows asyncio subprocess cleanup warnings remain pre-existing test-environment warnings and did not fail any test.
+- [x] Added `config/evaluations/agent_baseline.yaml` and `scripts/run_agent_evals.py` as a versioned deterministic release gate for firewall, free-model, durable-memory, and approval behavior; the baseline passed 5/5 scenarios.
+- [x] Extracted runtime composition into `atlas_agent.runtime_builder.RuntimeSubsystemBuilder` and immutable `RuntimeSubsystems`; `ProductionRuntime` retains lifecycle and task execution ownership while construction of drivers, free-only model routing, governance, recovery, and the agent loop is isolated. Removed empty unreferenced `packages/atlas-agent/src/atlas_agent/model_router_factory.py`.
+- [x] Added configurable `EvaluationWeights` resolution (`explicit > env > config > defaults`) with fail-closed sum, key, type, and finiteness validation in `atlas_adaptive.evaluator`, plus `.env` templates, CLI default config, and `tests/unit/test_evaluation_weights.py` (4/4 PASS).
+- [x] Disabled legacy plaintext workspace-config credential lookup in `atlas_models.credentials`. Credentials now resolve only through environment, OS keyring, consent-gated restricted file, or process memory.
+- [x] Session verification (`2026-12-31`): `ruff check .` passed, `ruff format --check .` clean (768 files), `run_agent_evals.py` 5/5 PASS, `test_cli_foundation.py` 10/10 PASS (with `ATLAS_HERMETIC_TEST=1`), `test_production_runtime.py` & `test_production_e2e.py` 6/6 PASS, `test_evaluation_weights.py` & `test_phase14_acceptance.py` 31/31 PASS.
+- [!] **Operator action required:** revoke and replace any formerly exposed OpenRouter key in the OpenRouter dashboard. Local deletion/lookup removal cannot invalidate copies that may have been exposed previously.
+
 **Current Phase:** Phase 17 (Human–AI Collaboration Ecosystem, Enterprise Data Persistence & Web Dashboard) — **100% COMPLETE & VERIFIED**
 **Hardening Status:** 
 - **Database Migrations 019 & 020**: Implemented relational persistence scripts (`migrations/019_collaborative_workspaces.sql` and `migrations/020_decision_lineage_and_compliance.sql`) and `CollaborationStorage` in `packages/atlas-collaboration` supporting SQLite WAL and PostgreSQL.
@@ -1022,4 +1039,5 @@
 - Added a Docker-VM + Supabase PostgreSQL Compose variant. It keeps the long-running API and worker on the VM, while both connect to the same managed Supabase database.
 - Added `deploy/cloud/deploy-supabase-vm.sh`: it does not print secrets, requires mode `0600` on the VM secret file, validates all Compose variables, and verifies the public `/readyz` endpoint after deployment.
 - Documented no-custom-domain deployment via an IP-derived `sslip.io` hostname; Caddy preserves HTTPS while PostgreSQL, Redis, and the internal API port remain private.
+- Added VM preflight and an Oracle Always Free runbook. The deploy command now verifies secret handling, capacity, and configuration before container startup; cloud account provisioning remains a human-controlled step.
 - Cloud publishing is not yet performed: a provider account, public domain/ingress choice, and provider-secret configuration remain required. No credentials were written to the repository.

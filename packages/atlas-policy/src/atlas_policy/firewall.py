@@ -105,7 +105,10 @@ def resolve_and_validate_destination(domain_or_ip: str) -> tuple[bool, str]:
             if restricted:
                 return True, f"resolved IP '{ip_str}' is {reason}"
     except (socket.gaierror, socket.herror, TimeoutError, OSError):
-        pass
+        # A network destination is safe only after every resolved address has
+        # been checked.  DNS failures are not evidence that the target is
+        # public, so deny the action instead of creating an SSRF fail-open.
+        return True, "destination resolution failed"
     return False, ""
 
 

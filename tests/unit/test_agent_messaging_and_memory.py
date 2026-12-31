@@ -16,6 +16,7 @@ from atlas_orchestration.messaging import (
     ExpiredMessageError,
     UnauthorizedCrossTaskCommunicationError,
 )
+from atlas_storage.sqlite import SQLiteStorage
 
 
 def test_message_delivery_and_inbox_drain():
@@ -279,3 +280,40 @@ def test_shared_memory_untrusted_content_and_sanitization():
     assert "Verified Findings" in summary
     assert "External Raw Data" in summary
     assert "[UNTRUSTED]" in summary
+
+
+def test_shared_memory_persists_scope_and_version_across_engine_restart():
+    """Production memory is recovered from the configured durable storage backend."""
+    storage = SQLiteStorage(":memory:")
+    storage.initialize()
+    try:
+        first_engine = SharedMemoryEngine(memory_store=storage)
+        first = first_engine.store(
+            key="implementation_note",
+            value={"status": "draft"},
+            scope=MemoryScope.TASK_SCOPED,
+            contributor_id="agent_code_default",
+            task_id="task_durable_memory",
+        )
+        assert first.version == 1
+
+        restarted_engine = SharedMemoryEngine(memory_store=storage)
+        recovered = restarted_engine.retrieve(
+            "implementation_note",
+            scope=MemoryScope.TASK_SCOPED,
+            requester_id="agent_qa_default",
+            task_id="task_durable_memory",
+        )
+        assert recovered is not None
+        assert recovered.value == {"status": "draft"}
+
+        updated = restarted_engine.store(
+            key="implementation_note",
+            value={"status": "verified"},
+            scope=MemoryScope.TASK_SCOPED,
+            contributor_id="agent_qa_default",
+            task_id="task_durable_memory",
+        )
+        assert updated.version == 2
+    finally:
+        storage.close()

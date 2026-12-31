@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import stat
 import subprocess
@@ -15,10 +16,23 @@ PROVIDER_ENV = {
 }
 
 _IN_MEMORY_CREDENTIALS: dict[str, str] = {}
+logger = logging.getLogger("atlas.models.credentials")
 
 
 class CredentialStoreUnavailable(RuntimeError):
     """Raised when the OS keyring is unavailable for a requested credential write."""
+
+
+def _log_backend_failure(operation: str, provider: str | None, exc: Exception) -> None:
+    """Log backend failures without ever serializing a credential or exception message."""
+    logger.warning(
+        "Credential backend operation failed",
+        extra={
+            "operation": operation,
+            "provider": provider or "credentials_file",
+            "error_type": type(exc).__name__,
+        },
+    )
 
 
 def get_credentials_path() -> Path:
@@ -38,7 +52,8 @@ def _verify_file_permissions(path: Path) -> bool:
             mode = stat.S_IMODE(path.stat().st_mode)
             return (mode & 0o077) == 0
         return True
-    except Exception:
+    except Exception as exc:
+        _log_backend_failure("verify_file_permissions", None, exc)
         return False
 
 
@@ -50,13 +65,15 @@ def _set_owner_permissions(path: Path) -> bool:
             return True
         username = os.environ.get("USERNAME") or os.environ.get("USER")
         if username:
-            subprocess.run(
+            completed = subprocess.run(
                 ["icacls", str(path), "/inheritance:r", "/grant:r", f"{username}:(R,W)"],
                 capture_output=True,
                 check=False,
             )
-        return True
-    except Exception:
+            return completed.returncode == 0
+        return False
+    except Exception as exc:
+        _log_backend_failure("set_owner_permissions", None, exc)
         return False
 
 
@@ -72,7 +89,8 @@ def _read_credentials_file() -> dict[str, str]:
             data = json.load(f)
             if isinstance(data, dict):
                 return {str(k): str(v) for k, v in data.items()}
-    except Exception:
+    except Exception as exc:
+        _log_backend_failure("read_restricted_file", None, exc)
         return {}
     return {}
 
@@ -85,7 +103,8 @@ def _write_credentials_file(data: dict[str, str]) -> bool:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         return _set_owner_permissions(path)
-    except Exception:
+    except Exception as exc:
+        _log_backend_failure("write_restricted_file", None, exc)
         return False
 
 
@@ -107,26 +126,17 @@ def get_credential(provider: str) -> str | None:
         val = keyring.get_password("atlas", provider)
         if val:
             return val
-    except Exception:
-        pass
+    except Exception as exc:
+        _log_backend_failure("read_keyring", provider, exc)
 
     # 3. User-Scoped Restricted Config File (~/.atlas/credentials.json)
     file_creds = _read_credentials_file()
     if provider in file_creds and file_creds[provider]:
         return file_creds[provider]
 
-    # 4. Local ConfigManager Fallback (backward compatibility)
-    try:
-        from atlas_cli.configuration.manager import ConfigManager
-
-        cfg = ConfigManager()
-        val = cfg.get(f"{provider}_api_key") or cfg.get(f"{provider}_key")
-        if val:
-            return str(val)
-    except Exception:
-        pass
-
-    # 5. In-Memory Session Fallback
+    # 4. In-Memory Session Fallback
+    # Legacy workspace config files are intentionally never read: they are not
+    # an approved secret store and can be accidentally committed or shared.
     if provider in _IN_MEMORY_CREDENTIALS:
         return _IN_MEMORY_CREDENTIALS[provider]
 
@@ -184,27 +194,13 @@ def remove_credential(provider: str) -> bool:
         _write_credentials_file(file_creds)
         removed = True
 
-    # 3. Remove from local config fallback
-    try:
-        from atlas_cli.configuration.manager import ConfigManager
-
-        cfg = ConfigManager()
-        cfg_data = cfg.list_all()
-        for k in (f"{provider}_api_key", f"{provider}_key"):
-            if k in cfg_data:
-                del cfg_data[k]
-                removed = True
-        cfg._write(cfg_data)
-    except Exception:
-        pass
-
-    # 4. Remove from OS keyring
+    # 3. Remove from OS keyring
     try:
         import keyring
 
         keyring.delete_password("atlas", provider)
         removed = True
-    except Exception:
-        pass
+    except Exception as exc:
+        _log_backend_failure("remove_keyring", provider, exc)
 
     return removed

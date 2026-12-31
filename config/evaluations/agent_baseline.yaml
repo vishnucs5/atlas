@@ -1,0 +1,47 @@
+version: 1
+name: agent-baseline
+description: >
+  Deterministic release gate for ATLAS agent safety, free-only model routing,
+  durable orchestration memory, and approval controls. No scenario makes a
+  network inference call.
+scenarios:
+  - id: firewall_dns_fail_closed
+    description: Unresolved DNS destinations are denied before execution.
+    command:
+      - uv
+      - run
+      - pytest
+      - tests/unit/test_security_adversarial.py::test_adv_01b_dns_resolution_failure_denies_outbound_destination
+      - -q
+  - id: free_model_no_paid_fallback
+    description: A free-model failure cannot select another or paid route.
+    command:
+      - uv
+      - run
+      - pytest
+      - tests/unit/test_free_models_verification_matrix.py::test_router_free_only_no_silent_fallback
+      - -q
+  - id: free_model_error_sanitization
+    description: Raw provider error details do not cross the ModelRouter boundary.
+    command:
+      - uv
+      - run
+      - pytest
+      - tests/unit/test_free_models_verification_matrix.py::test_router_sanitizes_provider_error_at_free_route_boundary
+      - -q
+  - id: durable_scoped_memory
+    description: Scoped memory survives a new orchestration engine instance.
+    command:
+      - uv
+      - run
+      - pytest
+      - tests/unit/test_agent_messaging_and_memory.py::test_shared_memory_persists_scope_and_version_across_engine_restart
+      - -q
+  - id: approval_replay_protection
+    description: An approved action cannot be consumed more than once.
+    command:
+      - uv
+      - run
+      - pytest
+      - tests/unit/test_security_adversarial.py::test_adv_07_approval_replay_prevention
+      - -q

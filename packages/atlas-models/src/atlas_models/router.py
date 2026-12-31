@@ -23,6 +23,47 @@ class PaidRoutingBlockedError(RuntimeError):
     """Raised when strict free-only routing cannot prove an allowed route."""
 
 
+class ModelInvocationError(RuntimeError):
+    """Sanitized, typed provider failure exposed by the routing boundary.
+
+    Adapters may use provider SDKs with inconsistent exception classes. The
+    router converts those exceptions once, so callers can make deterministic
+    retry and presentation decisions without exposing provider response bodies.
+    """
+
+    def __init__(self, *, provider: str, kind: str, retryable: bool = False) -> None:
+        self.provider = provider
+        self.kind = kind
+        self.retryable = retryable
+        super().__init__(f"Provider '{provider}' request failed ({kind}).")
+
+
+class FreeRouteUnavailableError(PaidRoutingBlockedError):
+    """Raised when a verified free route cannot complete without paid fallback."""
+
+
+def _normalize_provider_error(provider: str, exc: Exception) -> ModelInvocationError:
+    """Classify an adapter failure while retaining the original only as an exception cause."""
+    if isinstance(exc, ModelInvocationError):
+        return exc
+
+    status_code = getattr(exc, "status_code", None)
+    raw = str(exc).lower()
+    if status_code == 429 or "429" in raw or "rate_limit" in raw or "rate limit" in raw:
+        return ModelInvocationError(provider=provider, kind="RATE_LIMIT", retryable=True)
+    if status_code in (401, 403) or "authentication" in raw or "unauthorized" in raw:
+        return ModelInvocationError(provider=provider, kind="AUTHENTICATION")
+    if (
+        isinstance(exc, (TimeoutError, asyncio.TimeoutError))
+        or "timeout" in raw
+        or "timed out" in raw
+    ):
+        return ModelInvocationError(provider=provider, kind="TIMEOUT", retryable=True)
+    if status_code is not None and int(status_code) >= 500:
+        return ModelInvocationError(provider=provider, kind="UNAVAILABLE", retryable=True)
+    return ModelInvocationError(provider=provider, kind="PROVIDER_ERROR")
+
+
 class CircuitState(StrEnum):
     """Finite states of a provider circuit breaker."""
 
@@ -201,7 +242,7 @@ class ModelRouter:
                 raise PaidRoutingBlockedError(message)
             raise RuntimeError("No model adapters registered in ModelRouter")
 
-        last_error: Exception | None = None
+        last_error: ModelInvocationError | None = None
 
         for adapter in candidates:
             breaker = self._circuit_breakers.get(adapter.name)
@@ -223,11 +264,12 @@ class ModelRouter:
                     self.cost_tracker.record_usage(request.task_id, resp.usage)
                     return resp
                 except Exception as exc:
-                    err_str = str(exc)
-                    is_rate_limit = (
-                        "429" in err_str or "RATE_LIMIT" in err_str or "Rate limit" in err_str
-                    )
-                    if is_rate_limit and attempt < max_retries:
+                    provider_error = _normalize_provider_error(adapter.name, exc)
+                    if (
+                        provider_error.retryable
+                        and provider_error.kind == "RATE_LIMIT"
+                        and attempt < max_retries
+                    ):
                         backoff = 1.0 * (2**attempt)
                         logger.warning(
                             f"Rate limit on {adapter.name}. Retrying in {backoff}s (attempt {attempt + 1}/{max_retries})"
@@ -238,18 +280,28 @@ class ModelRouter:
                     # Record failure on breaker
                     if breaker:
                         breaker.record_failure()
-                    last_error = exc
-                    logger.warning("Adapter %s failed (%s).", adapter.name, type(exc).__name__)
+                    last_error = provider_error
+                    logger.warning(
+                        "Adapter %s failed (%s, source=%s).",
+                        adapter.name,
+                        provider_error.kind,
+                        type(exc).__name__,
+                    )
                     break  # Move to next candidate adapter
 
             if not fallback:
                 break
 
         if self.free_only:
-            raise PaidRoutingBlockedError(
-                f"Free route '{requested_model}' failed: {last_error}"
+            kind = last_error.kind if last_error else "UNAVAILABLE"
+            raise FreeRouteUnavailableError(
+                f"Free route '{requested_model}' failed ({kind}); paid fallback is blocked."
             ) from last_error
-        raise RuntimeError(f"All model adapters failed. Last error: {last_error}")
+        raise ModelInvocationError(
+            provider="router",
+            kind=last_error.kind if last_error else "UNAVAILABLE",
+            retryable=bool(last_error and last_error.retryable),
+        ) from last_error
 
     async def health_check_all(self) -> dict[str, ProviderHealth]:
         """Probe all registered adapters and return health map."""

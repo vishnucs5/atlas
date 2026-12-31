@@ -9,10 +9,12 @@ import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from atlas_core.contracts.checkpoint import Checkpoint
 from atlas_core.contracts.event import EventType, ExecutionEvent
 from atlas_core.contracts.ledger import ActionExecutionRecord, ActionExecutionStatus
+from atlas_core.contracts.memory import MemoryEntry, MemoryScope
 from atlas_core.contracts.task import Task, TaskPriority, TaskStatus
 from atlas_core.contracts.worker import LeaseStatus, WorkerLease, WorkerRecord, WorkerStatus
 from psycopg import errors
@@ -27,6 +29,7 @@ from atlas_storage.interfaces import (
     CorruptedCheckpointError,
     EventStoreProtocol,
     LeaseExpiredError,
+    MemoryStoreProtocol,
     OptimisticLockError,
     SequenceCollisionError,
     StaleWorkerError,
@@ -141,7 +144,35 @@ CREATE TABLE IF NOT EXISTS worker_leases (
 );
 
 CREATE INDEX IF NOT EXISTS idx_leases_worker ON worker_leases(worker_id);
+
+CREATE TABLE IF NOT EXISTS memory_entries (
+    memory_id TEXT PRIMARY KEY,
+    memory_key TEXT NOT NULL,
+    scope VARCHAR(32) NOT NULL,
+    task_id VARCHAR(64),
+    agent_id VARCHAR(128),
+    contributor_id VARCHAR(128) NOT NULL,
+    value JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    version BIGINT NOT NULL,
+    is_untrusted BOOLEAN NOT NULL DEFAULT FALSE,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    schema_version VARCHAR(16) NOT NULL DEFAULT '1.0'
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_scope_task ON memory_entries(scope, task_id);
+CREATE INDEX IF NOT EXISTS idx_memory_scope_agent ON memory_entries(scope, agent_id);
 """
+
+
+def _safe_dsn_target(dsn: str) -> str:
+    """Return a diagnostic target without user-info, query parameters, or password."""
+    parsed = urlsplit(dsn)
+    if parsed.hostname:
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"{parsed.hostname}{port}{parsed.path or '/'}"
+    return "configured PostgreSQL backend"
 
 
 class PostgresConfig(BaseModel):
@@ -185,6 +216,7 @@ class PostgresStorage(
     EventStoreProtocol,
     CheckpointStoreProtocol,
     ActionLedgerStoreProtocol,
+    MemoryStoreProtocol,
     WorkerStoreProtocol,
 ):
     """Production-grade event-sourced storage engine backed by PostgreSQL."""
@@ -242,7 +274,8 @@ class PostgresStorage(
                 conn.commit()
         except Exception as exc:
             raise StorageError(
-                f"Failed to connect to PostgreSQL database at '{self.dsn}': {exc}"
+                "Failed to connect to PostgreSQL database at "
+                f"'{_safe_dsn_target(self.dsn)}' ({type(exc).__name__})"
             ) from exc
 
     def close(self) -> None:
@@ -1181,6 +1214,107 @@ class PostgresStorage(
             ) from exc
 
     # -------------------------------------------------------------------------
+    # MemoryStoreProtocol
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def _memory_id(key: str, scope: MemoryScope, task_id: str | None, agent_id: str | None) -> str:
+        return "|".join((scope.value, task_id or "", agent_id or "", key))
+
+    def save_memory_entry(self, entry: MemoryEntry) -> None:
+        """Persist a scoped memory entry without weakening its scope boundary."""
+        query = """
+        INSERT INTO memory_entries (
+            memory_id, memory_key, scope, task_id, agent_id, contributor_id, value,
+            created_at, updated_at, version, is_untrusted, metadata, schema_version
+        ) VALUES (
+            %(memory_id)s, %(memory_key)s, %(scope)s, %(task_id)s, %(agent_id)s, %(contributor_id)s,
+            %(value)s::jsonb, %(created_at)s, %(updated_at)s, %(version)s, %(is_untrusted)s,
+            %(metadata)s::jsonb, %(schema_version)s
+        )
+        ON CONFLICT (memory_id) DO UPDATE SET
+            contributor_id = EXCLUDED.contributor_id,
+            value = EXCLUDED.value,
+            updated_at = EXCLUDED.updated_at,
+            version = EXCLUDED.version,
+            is_untrusted = EXCLUDED.is_untrusted,
+            metadata = EXCLUDED.metadata,
+            schema_version = EXCLUDED.schema_version;
+        """
+        try:
+            with self.pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        query,
+                        {
+                            "memory_id": self._memory_id(
+                                entry.key, entry.scope, entry.task_id, entry.agent_id
+                            ),
+                            "memory_key": entry.key,
+                            "scope": entry.scope.value,
+                            "task_id": entry.task_id,
+                            "agent_id": entry.agent_id,
+                            "contributor_id": entry.contributor_id,
+                            "value": json.dumps(entry.value),
+                            "created_at": entry.created_at,
+                            "updated_at": entry.updated_at,
+                            "version": entry.version,
+                            "is_untrusted": entry.is_untrusted,
+                            "metadata": json.dumps(entry.metadata),
+                            "schema_version": entry.schema_version,
+                        },
+                    )
+                conn.commit()
+        except (TypeError, ValueError) as exc:
+            raise StorageError(
+                f"Failed to serialize memory entry '{entry.key}': {type(exc).__name__}"
+            ) from exc
+        except Exception as exc:
+            raise StorageError(
+                f"Failed to save memory entry '{entry.key}': {type(exc).__name__}"
+            ) from exc
+
+    def get_memory_entry(
+        self, key: str, scope: MemoryScope, task_id: str | None = None, agent_id: str | None = None
+    ) -> MemoryEntry | None:
+        try:
+            with self.pool.connection() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute(
+                        "SELECT * FROM memory_entries WHERE memory_id = %s;",
+                        (self._memory_id(key, scope, task_id, agent_id),),
+                    )
+                    row = cur.fetchone()
+            return self._row_to_memory_entry(row) if row else None
+        except Exception as exc:
+            raise StorageError(
+                f"Failed to retrieve memory entry '{key}': {type(exc).__name__}"
+            ) from exc
+
+    def list_memory_entries(
+        self, scope: MemoryScope, task_id: str | None = None, agent_id: str | None = None
+    ) -> list[MemoryEntry]:
+        clauses = ["scope = %s"]
+        params: list[Any] = [scope.value]
+        if task_id is not None:
+            clauses.append("task_id = %s")
+            params.append(task_id)
+        if agent_id is not None:
+            clauses.append("agent_id = %s")
+            params.append(agent_id)
+        try:
+            with self.pool.connection() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute(
+                        f"SELECT * FROM memory_entries WHERE {' AND '.join(clauses)} ORDER BY updated_at ASC;",
+                        params,
+                    )
+                    rows = cur.fetchall()
+            return [self._row_to_memory_entry(row) for row in rows]
+        except Exception as exc:
+            raise StorageError("Failed to list memory entries") from exc
+
+    # -------------------------------------------------------------------------
     # Row Deserializers
     # -------------------------------------------------------------------------
 
@@ -1200,6 +1334,23 @@ class PostgresStorage(
             return json.loads(str(json_val))
         except (json.JSONDecodeError, TypeError):
             return default
+
+    @classmethod
+    def _row_to_memory_entry(cls, row: dict[str, Any]) -> MemoryEntry:
+        return MemoryEntry(
+            key=row["memory_key"],
+            value=cls._parse_json(row["value"], None),
+            scope=MemoryScope(row["scope"]),
+            task_id=row["task_id"],
+            agent_id=row["agent_id"],
+            contributor_id=row["contributor_id"],
+            created_at=cls._parse_datetime(row["created_at"]),
+            updated_at=cls._parse_datetime(row["updated_at"]),
+            version=int(row["version"]),
+            is_untrusted=bool(row["is_untrusted"]),
+            metadata=cls._parse_json(row["metadata"], {}),
+            schema_version=row["schema_version"],
+        )
 
     @classmethod
     def _row_to_task(cls, row: dict[str, Any]) -> Task:

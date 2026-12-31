@@ -19,6 +19,7 @@ from atlas_adaptive.agent_analytics import (
 )
 from atlas_adaptive.evaluator import (
     EvaluationError,
+    EvaluationWeights,
     TaskDomain,
     TaskEvaluationEngine,
     TaskEvaluationMetric,
@@ -82,6 +83,7 @@ __all__ = [
     "TaskEvaluationMetric",
     "TaskEvaluationResult",
     "TaskEvaluationEngine",
+    "EvaluationWeights",
     "EvaluationError",
     # Experience Learning
     "ExperienceOutcome",
