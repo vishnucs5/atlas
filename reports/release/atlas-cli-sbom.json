@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:fb2ee886-778f-4052-a65c-44ab3e5c8816",
+  "serialNumber": "urn:uuid:069397ea-9fe2-4636-9fb8-e32c1b43b4a5",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T05:25:05Z",
+    "timestamp": "2026-12-31T05:35:29Z",
     "tools": [
       {
         "vendor": "ATLAS Engineering",
@@ -178,7 +178,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "03949197efbf93a7b53fa4f4ffbb0a836ad6bfb52c7f053d028ae8b96c5e9441"
+          "content": "b7157adc8ad8ede864007b661daf1d85e6729dd6b4b66bb488f62ee8a039fc86"
         }
       ]
     },
@@ -403,7 +403,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "baa07d312a24ceffd9ddd9519c584a1b11c2c8fc4f79630157ac6fb61052397e"
+          "content": "3e0c108b86caa5237aa1fb0377359bfd849304ae6d3e7c1a67f7b794c7e187ea"
         }
       ]
     },
@@ -428,7 +428,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0a02dd2a1b74263871a5d3adb7ee3a0ee3fc588b0524b158e8f482f762e0088d"
+          "content": "3dcdc946b6eaaeef91f76b55c05de9d3b1730ddd3c2a8589f0b6468464f38651"
         }
       ]
     },
@@ -703,7 +703,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "5024283aaf55be2157e8853ae150b7cdbfecec552de151ec1701c984ecf36e43"
+          "content": "32d4706047e0ad47f1c03a5f7bf490b2a87bac05ddb355644628e06ccf123c10"
         }
       ]
     },
@@ -1194,6 +1194,25 @@
         {
           "alg": "SHA256",
           "content": "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/click@8.5.1",
+      "name": "click",
+      "version": "8.5.1",
+      "description": "Python package click",
+      "scope": "required",
+      "purl": "pkg:pypi/click@8.5.1",
+      "hashes": [
+        {
+          "alg": "SHA256",
+          "content": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+        },
+        {
+          "alg": "SHA256",
+          "content": "9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4"
         }
       ]
     },
@@ -3839,6 +3858,25 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:pypi/uvicorn@0.58.0",
+      "name": "uvicorn",
+      "version": "0.58.0",
+      "description": "Python package uvicorn",
+      "scope": "required",
+      "purl": "pkg:pypi/uvicorn@0.58.0",
+      "hashes": [
+        {
+          "alg": "SHA256",
+          "content": "438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e"
+        },
+        {
+          "alg": "SHA256",
+          "content": "fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:pypi/wcwidth@0.9.4",
       "name": "wcwidth",
       "version": "0.9.4",
@@ -4036,6 +4074,9 @@
     {
       "ref": "pkg:generic/atlas/atlas-api@0.1.0",
       "dependsOn": [
+        "pkg:generic/atlas/atlas-agent",
+        "pkg:generic/atlas/atlas-collaboration",
+        "pkg:generic/atlas/atlas-coordination",
         "pkg:generic/atlas/atlas-core",
         "pkg:generic/atlas/atlas-distributed",
         "pkg:generic/atlas/atlas-enterprise",
@@ -4048,7 +4089,8 @@
         "pkg:generic/atlas/atlas-storage",
         "pkg:pypi/fastapi",
         "pkg:pypi/httpx",
-        "pkg:pypi/pydantic"
+        "pkg:pypi/pydantic",
+        "pkg:pypi/uvicorn"
       ]
     },
     {
@@ -4066,9 +4108,6 @@
     {
       "ref": "pkg:generic/atlas/atlas-cli@0.18.0",
       "dependsOn": [
-        "pkg:generic/atlas/atlas-federation",
-        "pkg:generic/atlas/atlas-mesh",
-        "pkg:generic/atlas/atlas-models",
         "pkg:pypi/cryptography",
         "pkg:pypi/httpx",
         "pkg:pypi/playwright",
@@ -4309,6 +4348,10 @@
       "dependsOn": [
         "pkg:pypi/pycparser"
       ]
+    },
+    {
+      "ref": "pkg:pypi/click@8.5.1",
+      "dependsOn": []
     },
     {
       "ref": "pkg:pypi/colorama@0.4.6",
@@ -4568,6 +4611,13 @@
     {
       "ref": "pkg:pypi/tzdata@2026.6",
       "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/uvicorn@0.58.0",
+      "dependsOn": [
+        "pkg:pypi/click",
+        "pkg:pypi/h11"
+      ]
     },
     {
       "ref": "pkg:pypi/wcwidth@0.9.4",

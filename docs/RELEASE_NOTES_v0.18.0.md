@@ -28,7 +28,7 @@
 
 ### 3. Supply-Chain & Packaging Improvements
 - `scripts/generate_sbom.py` now dynamically reads the `atlas-cli` version from `apps/cli/pyproject.toml`.
-- CycloneDX v1.5 SBOM covers **80 components** (`reports/release/atlas-cli-sbom.json`).
+- CycloneDX v1.5 SBOM covers **82 components** (`reports/release/atlas-cli-sbom.json`).
 
 ---
 
@@ -36,9 +36,9 @@
 
 | Artifact | SHA-256 |
 | :--- | :--- |
-| `atlas_cli-0.18.0-py3-none-any.whl` | `b442861d6f3f10ee6539b16d1413f26d48407e60518dd2f081d29635f022e6b7` |
-| `atlas_cli-0.18.0.tar.gz` | `7ef938ecee15f97c86985956a82ea5cd3fb069fdfa7da7500eb6aa60f2b1c8c5` |
-| `atlas-cli-sbom.json` | `74b618a8196c0d8a34049d322211c1e2c8109beb358788ee82e193a62fe972d4` |
+| `atlas_cli-0.18.0-py3-none-any.whl` | `4726de08aaf6918c360d49a40f345faf34532c5aa3c20d0aa1a72fd9df7897cf` |
+| `atlas_cli-0.18.0.tar.gz` | `cae3d032c98b7c92c4913984061c8e5c874643f33f82076d510e40fa11b1b78f` |
+| `atlas-cli-sbom.json` | `2713d0b24f9abbe9f4c6af1da1899497739a9bf84f00e8a0fc189d2ea49aa91d` |
 | `benchmark_results.json` | `223ea0803d11ca16105a4c4223cbc65b657da304160a1621fe182740734496e9` |
 
 ---

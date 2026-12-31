@@ -1,5 +1,29 @@
 # Project Status: ATLAS
 
+## Production Release Candidate v0.18.0 — SWARM REMEDIATED & INTEGRATED
+
+**Date:** 2026-12-31
+**Status:** Release candidate `v0.18.0` remediated, rebuilt, and verified across integrated Phase 18 API persistence, CLI wheel packaging, vault/migration hardening, and Docker/Compose production readiness.
+
+### Swarm Remediation Summary (2026-12-31)
+- [x] **Durable Federation API Persistence** (`08578cf`, from `0c0f3f3`): Wired `FederationMeshStorage` into `apps/api/src/atlas_api/routes/federation.py` (configured via `ATLAS_FEDERATION_DB_PATH` / `ATLAS_FEDERATION_ORG_ID`, defaulting to `:memory:`) with rollback on write failure, monotonic fencing-token hydration, and zero signing secret / raw payload storage. Added `tests/unit/test_federation_api_persistence.py`.
+- [x] **Self-Contained CLI Wheel Packaging** (`d07239b`, from `9c16722`): Bundled `src/atlas_collaboration` and `src/atlas_mesh` in `apps/cli/pyproject.toml` and removed workspace-only `atlas-federation`, `atlas-mesh`, and `atlas-models` entries from `[project.dependencies]` and `[tool.uv.sources]`. Reconciled `uv.lock` via `uv lock --offline`.
+- [x] **Vault Key Env, Migration 017, & SQLite Index Parity** (`1c20010`, from `f89c5ef`): Aligned `atlas_enterprise.integrations` to resolve `ATLAS_VAULT_ENCRYPTION_KEY` first (deprecated fallback `ATLAS_VAULT_MASTER_KEY`, secret-safe `EnterpriseIntegrationError ... from None`), scoped and guarded `migrations/017_process_lease_integrity.sql` DDL with `current_schema()` + `step_id` `ON DELETE RESTRICT`, and added all 5 migration-021 indexes to `FederationMeshStorage`. Added `tests/unit/test_vault_key_env.py` and `test_sqlite_indexes_match_migration_021`.
+- [x] **Docker, Compose, Env, & VM Preflight Hardening** (`e95e2b6`, from `4dfee67`): Pinned `python:3.11-slim-bookworm` across all Dockerfiles, switched `uv sync` to `--frozen --no-dev --all-packages --no-editable`, added `COPY migrations ./migrations`, added `uvicorn` + `atlas-agent`/`atlas-collaboration`/`atlas-coordination` to `apps/api/pyproject.toml`, enforced `${VAR:?}` required secrets and `127.0.0.1` binds in `docker-compose.prod.yml`, moved Redis `requirepass` off argv via stdin heredoc + `REDISCLI_AUTH`, aligned `.env*` templates, and hardened `deploy/cloud/preflight-vm.sh` & `deploy/cloud/deploy-supabase-vm.sh`.
+- [x] **Integration Blocker Fixes**:
+  - Updated `packages/atlas-process/src/atlas_process/storage.py` with `_resolve_migrations_dir()` honoring `ATLAS_MIGRATIONS_DIR` first, then walking parent directories, `Path.cwd() / "migrations"`, and `Path("/app/migrations")` so non-editable Docker installs locate migrations reliably.
+  - Updated `tests/integration/test_phase11_acceptance.py` Dockerfile assertions to `FROM python:3.11-slim-bookworm AS builder/runner`.
+- [x] **Rebuilt Release Artifacts & Checksums**: Removed old `dist/atlas_cli-0.18.0*`, rebuilt `dist/atlas_cli-0.18.0-py3-none-any.whl` (`4726de08...97cf`) and `dist/atlas_cli-0.18.0.tar.gz` (`cae3d032...b78f`), regenerated CycloneDX v1.5 SBOM (`reports/release/atlas-cli-sbom.json`, **82 components**, `2713d0b2...a91d`) and `reports/release/SHA256SUMS.txt`, and updated `docs/RELEASE_NOTES_v0.18.0.md`.
+- [x] **Integration Verification Evidence**:
+  - Targeted pytest (`test_federation_api_persistence`, `test_phase18_storage`, `test_vault_key_env`, `test_enterprise_integrations`, `test_phase18_acceptance`, `test_deployment_and_sessions`, `test_phase11_acceptance`, `test_cli`): **74 passed, 1 warning in 12.74s**.
+  - Release eval gate (`scripts/run_agent_evals.py`): **5/5 PASS**.
+  - `ruff check .`: **All checks passed!**; `ruff format --check`: clean after formatting `storage.py` (**781 files**).
+  - Clean-venv wheel smoke test outside repo (`uv pip install --offline`): **25/25** bundled `atlas_*` packages, **0** workspace `Requires-Dist`, `atlas --version` (`ATLAS v0.18.0`), `atlas federation --help`, and `atlas mesh --help` all exited `0`.
+  - `_resolve_migrations_dir()` smoke check: editable parent walk, explicit `ATLAS_MIGRATIONS_DIR`, missing env override (`StorageError`), and blank env fallback all verified.
+- [!] **Caveats / Non-Blocking Follow-Ups**:
+  - `uv run --offline --frozen --all-packages` cannot complete in this offline environment because `uvicorn==0.58.0` wheel is not cached locally (only `uvicorn==0.57.0` wheel is cached; `uv.lock` locked `0.58.0` from cached metadata). Local verification ran with `uv run --offline --no-sync`. Online Docker/CI builds or re-locking with the cached wheel resolve this.
+  - Real Docker image build smoke test on target architecture has not yet been executed; `apps/worker/Dockerfile` does not yet install Playwright Chromium binaries; `ghcr.io/astral-sh/uv:latest` remains unpinned; migration version tracking table, additional Compose healthchecks (`worker`/`caddy`/observability), and federation route hardening follow-ups (fencing counter persistence after drain, threadpool locking, public storage methods) remain open.
+
 ## Production Release Candidate v0.18.0 — CERTIFIED
 
 **Date:** 2026-12-31

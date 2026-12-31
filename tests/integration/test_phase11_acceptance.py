@@ -46,15 +46,15 @@ def test_pr01_multistage_container_builds():
     assert worker_dockerfile.exists()
 
     api_txt = api_dockerfile.read_text(encoding="utf-8")
-    assert "FROM python:3.11-slim AS builder" in api_txt
-    assert "FROM python:3.11-slim AS runner" in api_txt
+    assert "FROM python:3.11-slim-bookworm AS builder" in api_txt
+    assert "FROM python:3.11-slim-bookworm AS runner" in api_txt
     assert "useradd -u 10001" in api_txt
     assert "USER atlas" in api_txt
     assert "ENTRYPOINT" in api_txt
 
     worker_txt = worker_dockerfile.read_text(encoding="utf-8")
-    assert "FROM python:3.11-slim AS builder" in worker_txt
-    assert "FROM python:3.11-slim AS runner" in worker_txt
+    assert "FROM python:3.11-slim-bookworm AS builder" in worker_txt
+    assert "FROM python:3.11-slim-bookworm AS runner" in worker_txt
     assert "USER atlas" in worker_txt
     assert "ENTRYPOINT" in worker_txt
 

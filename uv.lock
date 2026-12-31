@@ -193,9 +193,6 @@ name = "atlas-cli"
 version = "0.18.0"
 source = { editable = "apps/cli" }
 dependencies = [
-    { name = "atlas-federation" },
-    { name = "atlas-mesh" },
-    { name = "atlas-models" },
     { name = "cryptography" },
     { name = "httpx" },
     { name = "playwright" },
@@ -210,9 +207,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "atlas-federation", editable = "packages/atlas-federation" },
-    { name = "atlas-mesh", editable = "packages/atlas-mesh" },
-    { name = "atlas-models", editable = "packages/atlas-models" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "playwright", specifier = ">=1.40.0" },

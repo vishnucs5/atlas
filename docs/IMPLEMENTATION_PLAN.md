@@ -1,5 +1,12 @@
 # Master Implementation Plan
 
+## Release Candidate v0.18.0 Swarm Remediation & Integration (COMPLETE)
+
+- [x] Cherry-pick verified swarm commits: `08578cf` (`api-wire`), `d07239b` (`wheel-fix`), `1c20010` (`vault-mig-fix`), `e95e2b6` (`docker-fix`).
+- [x] Fix remaining container/test blockers: add `_resolve_migrations_dir()` (`ATLAS_MIGRATIONS_DIR` -> parent walk -> `cwd/migrations` -> `/app/migrations`) in `packages/atlas-process/src/atlas_process/storage.py`; update `tests/integration/test_phase11_acceptance.py` to `python:3.11-slim-bookworm`.
+- [x] Reconcile `uv.lock` via `uv lock --offline`, rebuild `dist/atlas_cli-0.18.0*`, regenerate CycloneDX v1.5 SBOM (82 components) & `SHA256SUMS.txt`, and update `docs/RELEASE_NOTES_v0.18.0.md`.
+- [x] Verify: `ruff check .` PASS, `ruff format --check` clean (781 files), `run_agent_evals.py` 5/5 PASS, targeted pytest 74/74 PASS (1 warning), `_resolve_migrations_dir()` smoke check PASS, clean-venv wheel smoke test PASS (25/25 bundled `atlas_*` packages, 0 workspace `Requires-Dist`). Note: `uvicorn==0.58.0` wheel absent from offline cache so local runs used `uv run --offline --no-sync`.
+
 ## Release Candidate v0.18.0 Production Readiness (COMPLETE)
 
 - [x] Add `migrations/021_phase18_federation_and_mesh.sql` and `FederationMeshStorage` (`packages/atlas-federation/src/atlas_federation/storage.py`) + unit tests (`tests/unit/test_phase18_storage.py`, 3/3 PASS).

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -1974,6 +1975,29 @@ class SqliteProcessStorage:
             return [inst for iid in instance_ids if (inst := self.get_instance(iid)) is not None]
 
 
+def _resolve_migrations_dir() -> Path:
+    """Resolve the migrations directory for editable, wheel, and container installs."""
+    env_dir = os.environ.get("ATLAS_MIGRATIONS_DIR", "").strip()
+    if env_dir:
+        explicit = Path(env_dir)
+        if not explicit.is_dir():
+            raise StorageError(
+                f"Migrations directory not found at {explicit} (from ATLAS_MIGRATIONS_DIR)"
+            )
+        return explicit
+
+    candidates: list[Path] = [parent / "migrations" for parent in Path(__file__).resolve().parents]
+    candidates.append(Path.cwd() / "migrations")
+    candidates.append(Path("/app/migrations"))
+
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+
+    searched = ", ".join(str(p) for p in dict.fromkeys(candidates))
+    raise StorageError(f"Migrations directory not found. Searched: {searched}")
+
+
 class PostgresProcessStorage:
     """Production PostgreSQL 16+ storage engine with connection pooling and WAL ACID guarantees."""
 
@@ -2008,9 +2032,7 @@ class PostgresProcessStorage:
     def initialize(self) -> None:
         """Apply schema DDL idempotently from migrations in forward order."""
         pool = self._ensure_pool()
-        migrations_dir = Path(__file__).resolve().parents[4] / "migrations"
-        if not migrations_dir.exists():
-            raise StorageError(f"Migrations directory not found at {migrations_dir}")
+        migrations_dir = _resolve_migrations_dir()
 
         migration_files = sorted(migrations_dir.glob("*.sql"))
         if not migration_files:
