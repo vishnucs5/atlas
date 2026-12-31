@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:069397ea-9fe2-4636-9fb8-e32c1b43b4a5",
+  "serialNumber": "urn:uuid:e764bf64-986e-4304-82ea-ddfa77d6d2d2",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T05:35:29Z",
+    "timestamp": "2026-12-31T05:52:11Z",
     "tools": [
       {
         "vendor": "ATLAS Engineering",
@@ -178,7 +178,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "b7157adc8ad8ede864007b661daf1d85e6729dd6b4b66bb488f62ee8a039fc86"
+          "content": "898c8bbbab1f1cadff41af18a8ef1323817c110dc04ed6a310da0b5e2ebdd803"
         }
       ]
     },
@@ -428,7 +428,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "3dcdc946b6eaaeef91f76b55c05de9d3b1730ddd3c2a8589f0b6468464f38651"
+          "content": "7e7b908086fecc3aba68ed7aa0447b3677d15d63c3e0ae92f7d7acd695da8540"
         }
       ]
     },
@@ -703,7 +703,7 @@
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "32d4706047e0ad47f1c03a5f7bf490b2a87bac05ddb355644628e06ccf123c10"
+          "content": "86b676e6128f8a36de58ff5ccf0c7add527641b784181c30353205f0a96e5781"
         }
       ]
     },

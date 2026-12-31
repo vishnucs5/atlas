@@ -1,5 +1,12 @@
 # Master Implementation Plan
 
+## Release Candidate v0.18.0 Stage-2 Hardening & Integration (COMPLETE)
+
+- [x] Cherry-pick verified stage-2 commits: `b0c5b57` (`mig-tracker` from `2e6c18a`), `3a3dacd` (`fed-hardening` from `aba7c55`), `7086ffb` (`ops-hardening` from `962860a`).
+- [x] Rebuild `dist/atlas_cli-0.18.0*`, regenerate CycloneDX v1.5 SBOM (82 components) & `SHA256SUMS.txt` (mirrored to `reports/release/`), and update SHA-256 table in `docs/RELEASE_NOTES_v0.18.0.md`.
+- [x] Verify: `ruff check .` PASS, `ruff format --check .` clean (782 files), `run_agent_evals.py` 5/5 PASS, targeted pytest 66/66 PASS (4 warnings), clean-venv wheel smoke test PASS (`ATLAS v0.18.0`, `federation --help`, `mesh --help`).
+- [ ] Non-blocking follow-ups: add `pg_advisory_lock` around concurrent replica migrations; enable OTel Collector `health_check` extension for live socket checks; run runtime Docker build & healthcheck test on target host; align worker default `browser` capability flag with `INSTALL_PLAYWRIGHT_BROWSER=false`.
+
 ## Release Candidate v0.18.0 Swarm Remediation & Integration (COMPLETE)
 
 - [x] Cherry-pick verified swarm commits: `08578cf` (`api-wire`), `d07239b` (`wheel-fix`), `1c20010` (`vault-mig-fix`), `e95e2b6` (`docker-fix`).

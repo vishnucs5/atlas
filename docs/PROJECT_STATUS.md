@@ -3,7 +3,25 @@
 ## Production Release Candidate v0.18.0 — SWARM REMEDIATED & INTEGRATED
 
 **Date:** 2026-12-31
-**Status:** Release candidate `v0.18.0` remediated, rebuilt, and verified across integrated Phase 18 API persistence, CLI wheel packaging, vault/migration hardening, and Docker/Compose production readiness.
+**Status:** Release candidate `v0.18.0` remediated, stage-2 hardened, rebuilt, and verified across integrated Phase 18 API persistence, CLI wheel packaging, vault/migration tracking, federation concurrency safety, and Docker/Compose production readiness.
+
+### Stage-2 Hardening Summary (2026-12-31)
+- [x] **Durable Migration Tracking & Checksums** (`b0c5b57`, from `2e6c18a`): Updated `PostgresProcessStorage.initialize()` in `packages/atlas-process/src/atlas_process/storage.py` to create `atlas_schema_migrations (filename TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`, normalize line endings before SHA-256 hashing, skip already-applied matching migrations, apply DDL + tracking row atomically per migration, and fail closed with `StorageError` naming the filename on checksum mismatch. Added `tests/unit/test_migration_tracking.py` (6 tests).
+- [x] **Federation Fencing Persistence, Public Storage API & App-State Locking** (`3a3dacd`, from `aba7c55`): Added `mesh_metadata` table and public monotonic fencing/storage methods (`get_metadata`, `set_metadata`, `get_fencing_counter`, `set_fencing_counter`, `advance_fencing_counter`, `list_mesh_leases`, `delete_mesh_lease`, `commit_mesh_lease`, `atomic_update`) in `packages/atlas-federation/src/atlas_federation/storage.py`; refactored `apps/api/src/atlas_api/routes/federation.py` to remove all private `storage._*` accesses, hydrate fencing tokens from persisted metadata, guard lazy initialization and read/modify/write/rollback blocks with a per-app `threading.Lock`, and persist probe mutations atomically. Extended `tests/unit/test_phase18_storage.py` and `tests/unit/test_federation_api_persistence.py`.
+- [x] **Deployment & Compose Hardening** (`7086ffb`, from `962860a`): Pinned `ghcr.io/astral-sh/uv:0.12.13` across `Dockerfile`, `apps/api/Dockerfile`, and `apps/worker/Dockerfile`; added opt-in `ARG INSTALL_PLAYWRIGHT_BROWSER=false` after `USER atlas` in `apps/worker/Dockerfile`; added secret-free healthchecks for workers, Caddy (`127.0.0.1:2019/config/`), Prometheus, Grafana, and OTel Collector across all Compose files.
+- [x] **Stage-2 Rebuilt Release Artifacts & Checksums**: Removed old `dist/atlas_cli-0.18.0*`, rebuilt `dist/atlas_cli-0.18.0-py3-none-any.whl` (`89d9d782...a59`) and `dist/atlas_cli-0.18.0.tar.gz` (`3201f930...e99`), regenerated CycloneDX v1.5 SBOM (`reports/release/atlas-cli-sbom.json`, **82 components**, `5a5c6e3e...88a`) and `reports/release/SHA256SUMS.txt`, and updated `docs/RELEASE_NOTES_v0.18.0.md`.
+- [x] **Stage-2 Verification Evidence**:
+  - `ruff check .`: **All checks passed!**
+  - `ruff format --check .`: **782 files already formatted**
+  - Release eval gate (`python scripts/run_agent_evals.py`): **5/5 PASS** (`firewall_dns_fail_closed`, `free_model_no_paid_fallback`, `free_model_error_sanitization`, `durable_scoped_memory`, `approval_replay_protection`).
+  - Targeted pytest (`test_migration_tracking`, `test_federation_api_persistence`, `test_phase18_storage`, `test_phase18_acceptance`, `test_deployment_and_sessions`, `test_phase11_acceptance`): **66 passed, 4 warnings in 4.79s** (1 pre-existing `StarletteDeprecationWarning`, 3 Windows Proactor pipe GC warnings in test client teardown).
+  - Clean-venv wheel smoke test outside repo (`uv pip install --offline`, CPython 3.12.14): installed `atlas-cli==0.18.0` (28 packages), `atlas --version` -> `ATLAS v0.18.0 (Autonomous Task & Lifecycle Automation System)`, `atlas federation --help` and `atlas mesh --help` exited `0`, temp venv removed.
+- [!] **Remaining Non-Blocking Notes**:
+  - Acquire a `pg_advisory_lock` in `PostgresProcessStorage.initialize()` to prevent concurrent replica startups from racing on an unapplied migration.
+  - Enable the OTel Collector `health_check` extension (port `13133`) in `deploy/otel/otel-collector-config.yml` for true HTTP/socket liveness instead of config validation (`FROM scratch` image).
+  - Run a runtime Docker image build & live healthcheck smoke test on a target host with Docker daemon (including `ghcr.io/astral-sh/uv:0.12.13` image pull).
+  - Align `apps/worker/Dockerfile` default `CMD` `browser` capability flag with `INSTALL_PLAYWRIGHT_BROWSER=false` (pre-existing).
+  - `uvicorn==0.58.0` wheel remains absent from the local offline cache; local verification ran with `uv run --offline --no-sync` (online CI/Docker builds unaffected).
 
 ### Swarm Remediation Summary (2026-12-31)
 - [x] **Durable Federation API Persistence** (`08578cf`, from `0c0f3f3`): Wired `FederationMeshStorage` into `apps/api/src/atlas_api/routes/federation.py` (configured via `ATLAS_FEDERATION_DB_PATH` / `ATLAS_FEDERATION_ORG_ID`, defaulting to `:memory:`) with rollback on write failure, monotonic fencing-token hydration, and zero signing secret / raw payload storage. Added `tests/unit/test_federation_api_persistence.py`.
