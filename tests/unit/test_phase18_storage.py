@@ -99,3 +99,28 @@ def test_blinded_lineage_nodes_persist_without_private_payload() -> None:
     assert nodes[0].salted_commitment == node.salted_commitment
     assert "private_margin" not in nodes[0].model_dump_json()
     store.close()
+
+
+def test_sqlite_indexes_match_migration_021(tmp_path: Path) -> None:
+    import sqlite3
+
+    db_file = tmp_path / "indexes_phase18.db"
+    store = FederationMeshStorage(db_file)
+    # Verify initialize() is idempotent across repeated calls.
+    store.initialize()
+
+    expected_indexes = {
+        "idx_fed_contracts_tenants",
+        "idx_fed_contracts_status",
+        "idx_mesh_peers_tenant_status",
+        "idx_mesh_leases_node",
+        "idx_blinded_lineage_org_tenant",
+    }
+    conn = sqlite3.connect(db_file)
+    try:
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'index';").fetchall()
+        actual_indexes = {row[0] for row in rows}
+    finally:
+        conn.close()
+
+    assert expected_indexes.issubset(actual_indexes)

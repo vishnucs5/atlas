@@ -65,14 +65,39 @@ class IntegrationSecretStore:
         self._secrets: dict[str, bytes] = {}  # secret_id -> encrypted ciphertext bytes
         self._secret_orgs: dict[str, str] = {}  # secret_id -> org_id
 
-        # Master encryption key derivation / loading
-        env_key = os.getenv("ATLAS_VAULT_MASTER_KEY")
-        if env_key:
-            self._fernet = Fernet(env_key.encode() if isinstance(env_key, str) else env_key)
+        # Master encryption key derivation / loading.
+        # Prefer ATLAS_VAULT_ENCRYPTION_KEY (matches deploy/compose/.env configs);
+        # fall back to legacy ATLAS_VAULT_MASTER_KEY for backward compatibility.
+        primary_key = (os.getenv("ATLAS_VAULT_ENCRYPTION_KEY") or "").strip()
+        legacy_key = (os.getenv("ATLAS_VAULT_MASTER_KEY") or "").strip()
+        if primary_key:
+            key_source = "ATLAS_VAULT_ENCRYPTION_KEY"
+            raw_key = primary_key.encode("utf-8")
+        elif legacy_key:
+            key_source = "ATLAS_VAULT_MASTER_KEY"
+            logger.warning(
+                "Using deprecated ATLAS_VAULT_MASTER_KEY environment variable; "
+                "set ATLAS_VAULT_ENCRYPTION_KEY instead."
+            )
+            raw_key = legacy_key.encode("utf-8")
         elif master_key:
-            self._fernet = Fernet(master_key)
+            key_source = "master_key"
+            raw_key = master_key
         else:
-            self._fernet = Fernet(Fernet.generate_key())
+            key_source = "ephemeral"
+            logger.warning(
+                "Neither ATLAS_VAULT_ENCRYPTION_KEY nor ATLAS_VAULT_MASTER_KEY is set; "
+                "generating an ephemeral vault key. Vaulted secrets will not persist across restarts."
+            )
+            raw_key = Fernet.generate_key()
+
+        try:
+            self._fernet = Fernet(raw_key)
+        except (ValueError, TypeError):
+            raise EnterpriseIntegrationError(
+                f"Invalid vault encryption key provided via {key_source}; "
+                "expected a 32-byte url-safe base64-encoded Fernet key."
+            ) from None
 
     def store_secret(self, org_id: str, secrets: dict[str, str]) -> str:
         """Store secrets securely under authenticated encryption, returning an opaque secret reference ID."""

@@ -65,6 +65,12 @@ class FederationMeshStorage:
                 schema_version TEXT NOT NULL DEFAULT '1.0'
             );
 
+            CREATE INDEX IF NOT EXISTS idx_fed_contracts_tenants
+                ON federation_task_contracts(initiating_tenant, executing_tenant);
+
+            CREATE INDEX IF NOT EXISTS idx_fed_contracts_status
+                ON federation_task_contracts(status);
+
             CREATE TABLE IF NOT EXISTS mesh_peers (
                 node_id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL,
@@ -77,6 +83,9 @@ class FederationMeshStorage:
                 max_concurrency INTEGER NOT NULL DEFAULT 10
             );
 
+            CREATE INDEX IF NOT EXISTS idx_mesh_peers_tenant_status
+                ON mesh_peers(tenant_id, status);
+
             CREATE TABLE IF NOT EXISTS mesh_task_leases (
                 task_id TEXT PRIMARY KEY,
                 node_id TEXT NOT NULL REFERENCES mesh_peers(node_id) ON DELETE RESTRICT,
@@ -84,6 +93,9 @@ class FederationMeshStorage:
                 required_capabilities TEXT NOT NULL DEFAULT '[]',
                 assigned_at REAL NOT NULL
             );
+
+            CREATE INDEX IF NOT EXISTS idx_mesh_leases_node
+                ON mesh_task_leases(node_id);
 
             CREATE TABLE IF NOT EXISTS federation_blinded_lineage_nodes (
                 node_id TEXT PRIMARY KEY,
@@ -93,6 +105,9 @@ class FederationMeshStorage:
                 salted_commitment TEXT NOT NULL,
                 timestamp REAL NOT NULL
             );
+
+            CREATE INDEX IF NOT EXISTS idx_blinded_lineage_org_tenant
+                ON federation_blinded_lineage_nodes(organization_id, tenant_id);
             """)
             conn.commit()
             if self._conn is None:
