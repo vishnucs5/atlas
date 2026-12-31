@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -1975,6 +1976,17 @@ class SqliteProcessStorage:
             return [inst for iid in instance_ids if (inst := self.get_instance(iid)) is not None]
 
 
+logger = logging.getLogger(__name__)
+
+# Deterministic 64-bit signed PostgreSQL advisory lock key serializing concurrent
+# schema migrations across replicas. Derived from SHA-256 of a stable label.
+_MIGRATIONS_ADVISORY_LOCK_KEY = int.from_bytes(
+    hashlib.sha256(b"atlas:process:schema_migrations").digest()[:8],
+    byteorder="big",
+    signed=True,
+)
+
+
 def _resolve_migrations_dir() -> Path:
     """Resolve the migrations directory for editable, wheel, and container installs."""
     env_dir = os.environ.get("ATLAS_MIGRATIONS_DIR", "").strip()
@@ -2039,58 +2051,93 @@ class PostgresProcessStorage:
             raise StorageError(f"No migration SQL files found in {migrations_dir}")
 
         with pool.connection() as conn:
+            lock_acquired = False
             try:
                 with conn.cursor() as cur:
                     cur.execute(
-                        """
-                        CREATE TABLE IF NOT EXISTS atlas_schema_migrations (
-                            filename TEXT PRIMARY KEY,
-                            sha256 TEXT NOT NULL,
-                            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                        );
-                        """
+                        "SELECT pg_advisory_lock(%s)",
+                        (_MIGRATIONS_ADVISORY_LOCK_KEY,),
                     )
+                lock_acquired = True
                 conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-
-            for m_file in migration_files:
-                # Decode with universal newlines so SHA-256 stays consistent across CRLF/LF checkouts.
-                ddl = m_file.read_text(encoding="utf-8")
-                checksum = hashlib.sha256(ddl.encode("utf-8")).hexdigest()
-                filename = m_file.name
-
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT sha256 FROM atlas_schema_migrations WHERE filename = %s",
-                        (filename,),
-                    )
-                    row = cur.fetchone()
-
-                if row is not None:
-                    recorded_sha256 = row[0]
-                    if recorded_sha256 != checksum:
-                        conn.rollback()
-                        raise StorageError(
-                            f"Migration checksum mismatch for '{filename}': "
-                            f"recorded {recorded_sha256}, found {checksum}. "
-                            "Applied migrations must not be modified."
-                        )
-                    conn.rollback()
-                    continue
 
                 try:
                     with conn.cursor() as cur:
-                        cur.execute(ddl)
                         cur.execute(
-                            "INSERT INTO atlas_schema_migrations (filename, sha256) VALUES (%s, %s)",
-                            (filename, checksum),
+                            """
+                            CREATE TABLE IF NOT EXISTS atlas_schema_migrations (
+                                filename TEXT PRIMARY KEY,
+                                sha256 TEXT NOT NULL,
+                                applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                            );
+                            """
                         )
                     conn.commit()
                 except Exception:
                     conn.rollback()
                     raise
+
+                for m_file in migration_files:
+                    # Decode with universal newlines so SHA-256 stays consistent across CRLF/LF checkouts.
+                    ddl = m_file.read_text(encoding="utf-8")
+                    checksum = hashlib.sha256(ddl.encode("utf-8")).hexdigest()
+                    filename = m_file.name
+
+                    try:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "SELECT sha256 FROM atlas_schema_migrations WHERE filename = %s",
+                                (filename,),
+                            )
+                            row = cur.fetchone()
+                    except Exception:
+                        conn.rollback()
+                        raise
+
+                    if row is not None:
+                        recorded_sha256 = row[0]
+                        if recorded_sha256 != checksum:
+                            conn.rollback()
+                            raise StorageError(
+                                f"Migration checksum mismatch for '{filename}': "
+                                f"recorded {recorded_sha256}, found {checksum}. "
+                                "Applied migrations must not be modified."
+                            )
+                        conn.rollback()
+                        continue
+
+                    try:
+                        with conn.cursor() as cur:
+                            cur.execute(ddl)
+                            cur.execute(
+                                "INSERT INTO atlas_schema_migrations (filename, sha256) VALUES (%s, %s)",
+                                (filename, checksum),
+                            )
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        raise
+            finally:
+                if lock_acquired:
+                    try:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "SELECT pg_advisory_unlock(%s)",
+                                (_MIGRATIONS_ADVISORY_LOCK_KEY,),
+                            )
+                        conn.commit()
+                    except Exception as unlock_exc:
+                        logger.warning(
+                            "Failed to release PostgreSQL migration advisory lock (error_type=%s)",
+                            type(unlock_exc).__name__,
+                        )
+                        try:
+                            conn.rollback()
+                        except Exception as rollback_exc:
+                            logger.warning(
+                                "Failed to roll back connection after advisory unlock error (error_type=%s)",
+                                type(rollback_exc).__name__,
+                            )
 
     def save_definition(self, definition: ProcessDefinition) -> None:
         pool = self._ensure_pool()
