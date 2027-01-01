@@ -2,8 +2,21 @@
 
 ## Production Release Candidate v0.18.0 — SWARM REMEDIATED & INTEGRATED
 
-**Date:** 2026-12-31
-**Status:** Release candidate `v0.18.0` remediated, stage-2 and stage-3 hardened, rebuilt, and verified across integrated Phase 18 API persistence, CLI wheel packaging, vault/migration tracking with `pg_advisory_lock`, federation concurrency safety, OTel internal health checks, worker capability alignment, and Docker/Compose production readiness.
+**Date:** 2027-01-01
+**Status:** Release candidate `v0.18.0` remediated, stage-2/stage-3 hardened, and upgraded for multi-replica PostgreSQL HA across API token revocation, Phase 18 Federation/Mesh routes, and Enterprise routes, plus configurable `EvaluationWeights`.
+
+### Multi-Replica PostgreSQL HA Hardening (2027-01-01)
+- [x] **Shared PostgreSQL Token Revocation & Expiry** (`apps/api/src/atlas_api/auth.py`, `apps/api/src/atlas_api/main.py`): Backed `revoke_token`, `is_token_revoked`, `set_token_expiry`, and `get_token_expiry` with PostgreSQL `api_token_registry` (storing SHA-256 token hashes only, never plaintext tokens) via `psycopg_pool.ConnectionPool` when `ATLAS_DATABASE_URL` is a PostgreSQL URL, with clean pool shutdown in lifespan and in-memory fallback for non-PostgreSQL local/unit runs.
+- [x] **Federation & Mesh PostgreSQL Support + Multi-Replica Sync** (`packages/atlas-federation/src/atlas_federation/storage.py`, `migrations/021_phase18_federation_and_mesh.sql`, `apps/api/src/atlas_api/routes/federation.py`): Added `postgres_url` support and transaction-scoped `pg_advisory_xact_lock` serialization to `FederationMeshStorage`; added `mesh_metadata` table to migration `021`; wired federation routes to `ATLAS_DATABASE_URL` (fail-closed in `ATLAS_ENV=production`) and added `_locked_state` coordinator hydration from shared PostgreSQL on each request.
+- [x] **Enterprise Routes & Managers PostgreSQL HA Wiring** (`apps/api/src/atlas_api/routes/enterprise.py`, `packages/atlas-enterprise/src/atlas_enterprise/storage.py`, `iam.py`, `organization.py`, `audit.py`): Wired enterprise routes to `ATLAS_DATABASE_URL` (fail-closed in `ATLAS_ENV=production`), hardened platform super-admin key comparison with `hmac.compare_digest` + shared token revocation/expiry checks, added `EnterpriseStorage.close()`, and updated `EnterpriseIAMEngine.validate_session`, `revoke_user_sessions`, `authenticate_api_key`, `EnterpriseOrganizationManager`, and `EnterpriseAuditLedger` to read/persist authoritative PostgreSQL state across replicas.
+- [x] **Configurable Task Evaluation Weightages** (`packages/atlas-adaptive/src/atlas_adaptive/evaluator.py`, `.atlas/config.json`, `.env*`, Compose files): Added `EvaluationWeights` (`explicit > env > .atlas/config.json > defaults`, fail-closed validation), `applied_weights` audit field, and `tests/unit/test_evaluation_weights.py` (8/8 PASS).
+- [x] **Verification Evidence**:
+  - `uv run --offline --no-sync ruff check .`: **All checks passed!**
+  - `uv run --offline --no-sync ruff format --check .`: **784 files already formatted**
+  - `uv run --offline --no-sync python scripts/run_agent_evals.py`: **5/5 PASS**
+  - Targeted pytest (`test_ha_backend_resolution`, `test_multi_replica_postgres_ha`, `test_federation_api_persistence`, `test_phase18_storage`, `test_enterprise_storage_postgres`, `test_security_hardening`, `test_production_api`, `test_evaluation_weights`): **49 passed** in 22.39s.
+- [!] **Remaining Environment / Runtime Notes**:
+  - Live Docker image build, OTel `:13133` HTTP probe, and container healthcheck smoke test on a host with a Docker daemon remain to be executed before production cutover.
 
 ### Stage-3 Final Hardening Summary (2026-12-31)
 - [x] **OTel Collector `health_check` & Worker Capability Alignment** (`7ef99d3`, from `7b3c57c`, plus `ENTRYPOINT` restoration): Enabled `extensions.health_check` (`0.0.0.0:13133`) in `deploy/otel/otel-collector-config.yml` (kept internal-only in `docker-compose.prod.yml`; `validate` healthcheck retained for the `FROM scratch` image). In `apps/worker/Dockerfile`, exported `ENV INSTALL_PLAYWRIGHT_BROWSER=${INSTALL_PLAYWRIGHT_BROWSER}` and derived default `ATLAS_WORKER_CAPABILITIES` (`desktop,browser` only when `INSTALL_PLAYWRIGHT_BROWSER=true`, else `desktop`, honoring explicit non-empty runtime overrides) inside an `exec` wrapper; converted `CMD` back to `ENTRYPOINT [..., "--"]` with `"$@"` forwarding to preserve `test_pr01_multistage_container_builds` and PID 1 `atlas worker run` checks. Verified 6/6 shell cases via `sh.EXE`.

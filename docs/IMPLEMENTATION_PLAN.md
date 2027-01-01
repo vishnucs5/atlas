@@ -1,5 +1,13 @@
 # Master Implementation Plan
 
+## Multi-Replica PostgreSQL HA Hardening & Evaluation Weights (COMPLETE)
+
+- [x] Persist API token revocation and expiration (`api_token_registry` with SHA-256 token hashes) in PostgreSQL via `apps/api/src/atlas_api/auth.py` and lifespan cleanup in `apps/api/src/atlas_api/main.py`.
+- [x] Add `postgres_url` + `pg_advisory_xact_lock` support to `FederationMeshStorage`, add `mesh_metadata` to `migrations/021_phase18_federation_and_mesh.sql`, and wire multi-replica hydration into `apps/api/src/atlas_api/routes/federation.py`.
+- [x] Wire `apps/api/src/atlas_api/routes/enterprise.py` to shared `ATLAS_DATABASE_URL` PostgreSQL storage and refresh `EnterpriseIAMEngine`, `EnterpriseOrganizationManager`, and `EnterpriseAuditLedger` state from PostgreSQL across replicas.
+- [x] Add configurable `EvaluationWeights` (`explicit > env > .atlas/config.json > defaults`) to `TaskEvaluationEngine` and wire env vars into Compose templates.
+- [x] Verify with `tests/unit/test_ha_backend_resolution.py`, `tests/integration/test_multi_replica_postgres_ha.py`, `tests/unit/test_evaluation_weights.py`, `tests/unit/test_federation_api_persistence.py`, `tests/unit/test_phase18_storage.py`, `tests/integration/test_enterprise_storage_postgres.py`, `tests/unit/test_security_hardening.py`, `tests/unit/test_production_api.py` (49/49 PASS), `ruff check .` / `ruff format --check .` (784 files clean), and `scripts/run_agent_evals.py` (5/5 PASS).
+
 ## Release Candidate v0.18.0 Stage-3 Final Hardening (COMPLETE)
 
 - [x] Cherry-pick verified stage-3 commits: `7ef99d3` (`otel-worker` from `7b3c57c`), `91bb7b3` (`pg-lock` from `fe2416a`).

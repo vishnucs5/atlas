@@ -1,6 +1,9 @@
 """Enterprise REST API routes for multi-tenant governance, IAM, agents, connectors, audit, and cost."""
 
+import hmac
 import os
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
@@ -32,7 +35,44 @@ from atlas_enterprise.iam import (
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from atlas_api.auth import get_token_expiry, is_token_revoked
+
 router = APIRouter(prefix="/api/v1/enterprise", tags=["Enterprise Platform"])
+
+_ENTERPRISE_INIT_LOCK = threading.Lock()
+
+
+def _is_postgres_url(value: str | None) -> bool:
+    return bool(value and value.startswith(("postgresql://", "postgres://")))
+
+
+def _resolve_enterprise_backend(state: Any) -> tuple[str, str | None]:
+    """Resolve (db_path, postgres_url), preferring PostgreSQL when configured."""
+    explicit_pg = getattr(state, "enterprise_postgres_url", None)
+    if _is_postgres_url(explicit_pg):
+        return ":memory:", explicit_pg
+
+    explicit_state_db_path = getattr(state, "enterprise_db_path", None)
+    env_db_path = os.getenv("ATLAS_ENTERPRISE_DB_PATH")
+    env_db_url = os.getenv("ATLAS_DATABASE_URL")
+    is_prod = os.getenv("ATLAS_ENV", "development").lower() == "production"
+
+    if is_prod:
+        if _is_postgres_url(env_db_url):
+            return ":memory:", env_db_url
+        if explicit_state_db_path:
+            return str(explicit_state_db_path), None
+        raise RuntimeError(
+            "ATLAS_DATABASE_URL must be a PostgreSQL URL for enterprise routes when ATLAS_ENV=production."
+        )
+
+    if explicit_state_db_path:
+        return str(explicit_state_db_path), None
+    if env_db_path:
+        return env_db_path, None
+    if _is_postgres_url(env_db_url):
+        return ":memory:", env_db_url
+    return ":memory:", None
 
 
 def _get_services(
@@ -48,50 +88,49 @@ def _get_services(
 ]:
     state = request.app.state
 
-    storage = getattr(state, "enterprise_storage", None)
-    if storage is None:
-        db_path = getattr(
-            state, "enterprise_db_path", os.getenv("ATLAS_ENTERPRISE_DB_PATH", ":memory:")
-        )
-        storage = EnterpriseStorage(db_path=db_path)
-        state.enterprise_storage = storage
+    with _ENTERPRISE_INIT_LOCK:
+        storage = getattr(state, "enterprise_storage", None)
+        if storage is None:
+            db_path, postgres_url = _resolve_enterprise_backend(state)
+            storage = EnterpriseStorage(db_path=db_path, postgres_url=postgres_url)
+            state.enterprise_storage = storage
 
-    org_manager = getattr(state, "enterprise_org_manager", None)
-    if org_manager is None:
-        org_manager = EnterpriseOrganizationManager(storage=storage)
-        state.enterprise_org_manager = org_manager
+        org_manager = getattr(state, "enterprise_org_manager", None)
+        if org_manager is None:
+            org_manager = EnterpriseOrganizationManager(storage=storage)
+            state.enterprise_org_manager = org_manager
 
-    iam_engine = getattr(state, "enterprise_iam_engine", None)
-    if iam_engine is None:
-        iam_engine = EnterpriseIAMEngine(org_manager, storage=storage)
-        state.enterprise_iam_engine = iam_engine
+        iam_engine = getattr(state, "enterprise_iam_engine", None)
+        if iam_engine is None:
+            iam_engine = EnterpriseIAMEngine(org_manager, storage=storage)
+            state.enterprise_iam_engine = iam_engine
 
-    gov_manager = getattr(state, "enterprise_gov_manager", None)
-    if gov_manager is None:
-        gov_manager = EnterpriseAgentGovernanceManager(org_manager, iam_engine, storage=storage)
-        state.enterprise_gov_manager = gov_manager
+        gov_manager = getattr(state, "enterprise_gov_manager", None)
+        if gov_manager is None:
+            gov_manager = EnterpriseAgentGovernanceManager(org_manager, iam_engine, storage=storage)
+            state.enterprise_gov_manager = gov_manager
 
-    hub_manager = getattr(state, "enterprise_hub_manager", None)
-    if hub_manager is None:
-        hub_manager = IntegrationHubManager(org_manager, iam_engine, storage=storage)
-        state.enterprise_hub_manager = hub_manager
+        hub_manager = getattr(state, "enterprise_hub_manager", None)
+        if hub_manager is None:
+            hub_manager = IntegrationHubManager(org_manager, iam_engine, storage=storage)
+            state.enterprise_hub_manager = hub_manager
 
-    audit_ledger = getattr(state, "enterprise_audit_ledger", None)
-    if audit_ledger is None:
-        audit_ledger = EnterpriseAuditLedger(org_manager, iam_engine, storage=storage)
-        state.enterprise_audit_ledger = audit_ledger
+        audit_ledger = getattr(state, "enterprise_audit_ledger", None)
+        if audit_ledger is None:
+            audit_ledger = EnterpriseAuditLedger(org_manager, iam_engine, storage=storage)
+            state.enterprise_audit_ledger = audit_ledger
 
-    cost_manager = getattr(state, "enterprise_cost_manager", None)
-    if cost_manager is None:
-        cost_manager = EnterpriseCostManager(org_manager, iam_engine, storage=storage)
-        state.enterprise_cost_manager = cost_manager
+        cost_manager = getattr(state, "enterprise_cost_manager", None)
+        if cost_manager is None:
+            cost_manager = EnterpriseCostManager(org_manager, iam_engine, storage=storage)
+            state.enterprise_cost_manager = cost_manager
 
-    analytics_engine = getattr(state, "enterprise_analytics_engine", None)
-    if analytics_engine is None:
-        analytics_engine = EnterpriseAnalyticsEngine(
-            org_manager, iam_engine, audit_ledger, cost_manager
-        )
-        state.enterprise_analytics_engine = analytics_engine
+        analytics_engine = getattr(state, "enterprise_analytics_engine", None)
+        if analytics_engine is None:
+            analytics_engine = EnterpriseAnalyticsEngine(
+                org_manager, iam_engine, audit_ledger, cost_manager
+            )
+            state.enterprise_analytics_engine = analytics_engine
 
     return (
         org_manager,
@@ -130,9 +169,26 @@ def get_current_enterprise_session(
 
     _, iam_engine, _, _, _, _, _ = _get_services(request)
 
-    # 1. Platform Super-Admin Key
-    admin_key = os.getenv("ATLAS_API_KEY_ADMIN", "admin-key")
-    if token == admin_key:
+    if is_token_revoked(token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="API key or token has been revoked.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    expires_at = get_token_expiry(token)
+    if expires_at is not None and time.time() > expires_at:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="API key or token has expired.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # 1. Platform Super-Admin Key (constant-time comparison; no implicit default in production)
+    admin_key = os.getenv("ATLAS_API_KEY_ADMIN")
+    if not admin_key and os.getenv("ATLAS_ENV", "development").lower() != "production":
+        admin_key = "admin-key"
+    if admin_key and hmac.compare_digest(token.encode("utf-8"), admin_key.encode("utf-8")):
         now = datetime.now(UTC)
         return SessionToken(
             token_id="atk_sess_platform_admin",

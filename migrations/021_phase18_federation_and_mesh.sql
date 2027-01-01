@@ -67,3 +67,9 @@ CREATE TABLE IF NOT EXISTS federation_blinded_lineage_nodes (
 
 CREATE INDEX IF NOT EXISTS idx_blinded_lineage_org_tenant
     ON federation_blinded_lineage_nodes(organization_id, tenant_id);
+
+-- 5. Monotonic Fencing & Mesh Metadata High-Water Marks
+CREATE TABLE IF NOT EXISTS mesh_metadata (
+    key VARCHAR(128) PRIMARY KEY,
+    value TEXT NOT NULL
+);

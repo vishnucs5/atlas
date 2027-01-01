@@ -327,11 +327,13 @@ class EnterpriseIAMEngine:
     def validate_session(self, token_id: str, client_ip: str | None = None) -> SessionToken:
         """Validate active session token, verifying expiry and revocation status."""
         with self._lock:
-            session = self._sessions.get(token_id)
-            if not session and self.storage:
+            session: SessionToken | None = None
+            if self.storage:
                 session = self.storage.get_session(token_id)
                 if session:
                     self._sessions[token_id] = session
+            if not session:
+                session = self._sessions.get(token_id)
             if not session:
                 raise UnauthorizedError("Invalid or unknown session token")
 
@@ -373,6 +375,8 @@ class EnterpriseIAMEngine:
                 if session and not session.is_revoked:
                     session.is_revoked = True
                     revoked_count += 1
+                    if self.storage:
+                        self.storage.save_session(session)
             logger.info("Revoked %d sessions for user %s", revoked_count, user_id)
             return revoked_count
 
@@ -586,15 +590,21 @@ class EnterpriseIAMEngine:
         """Authenticate an incoming raw API key against stored cryptographic hashes, enforcing scopes."""
         with self._lock:
             key_hash = hashlib.sha256(raw_api_key.encode()).hexdigest()
-            service_id = self._api_key_hashes.get(key_hash)
             svc: ServiceIdentity | None = None
-            if service_id:
-                svc = self._service_identities.get(service_id)
-            elif self.storage:
+            if self.storage and getattr(self.storage, "postgres_url", None):
                 svc = self.storage.get_service_identity_by_hash(key_hash)
                 if svc:
                     self._service_identities[svc.service_id] = svc
                     self._api_key_hashes[key_hash] = svc.service_id
+            else:
+                service_id = self._api_key_hashes.get(key_hash)
+                if service_id:
+                    svc = self._service_identities.get(service_id)
+                elif self.storage:
+                    svc = self.storage.get_service_identity_by_hash(key_hash)
+                    if svc:
+                        self._service_identities[svc.service_id] = svc
+                        self._api_key_hashes[key_hash] = svc.service_id
 
             if not svc:
                 raise UnauthorizedError("Invalid API key")

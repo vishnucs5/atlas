@@ -287,6 +287,13 @@ class EnterpriseStorage:
         else:
             self._init_sqlite()
 
+    def close(self) -> None:
+        """Close any standing database connection."""
+        with self._lock:
+            if self._standing_conn is not None:
+                self._standing_conn.close()
+                self._standing_conn = None
+
     # -------------------------------------------------------------------------
     # Database Initialization & Unified Execution
     # -------------------------------------------------------------------------

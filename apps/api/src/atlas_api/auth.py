@@ -2,13 +2,17 @@
 
 import hashlib
 import hmac
+import logging
 import os
+import threading
 import time
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel
+
+logger = logging.getLogger("atlas.api.auth")
 
 
 class Role(StrEnum):
@@ -54,30 +58,188 @@ ROLE_PERMISSIONS: dict[Role, set[Role]] = {
     Role.VIEWER: {Role.VIEWER},
 }
 
-# Token revocation and expiration registry
+# Token revocation and expiration registry (shared PostgreSQL when configured, in-memory fallback otherwise)
+_REGISTRY_LOCK = threading.RLock()
 _REVOKED_TOKENS: set[str] = set()
 _TOKEN_EXPIRATIONS: dict[str, float] = {}
+_TOKEN_POOL: Any = None
+_TOKEN_POOL_URL: str | None = None
+
+_TOKEN_REGISTRY_DDL = """
+CREATE TABLE IF NOT EXISTS api_token_registry (
+    token_hash VARCHAR(64) PRIMARY KEY,
+    revoked BOOLEAN NOT NULL DEFAULT FALSE,
+    expires_at DOUBLE PRECISION,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
+
+
+def _is_postgres_url(value: str | None) -> bool:
+    return bool(value and value.startswith(("postgresql://", "postgres://")))
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
+
+
+def configure_token_registry(postgres_url: str | None = None) -> None:
+    """Configure shared PostgreSQL persistence for token revocation and expiry."""
+    global _TOKEN_POOL, _TOKEN_POOL_URL
+    with _REGISTRY_LOCK:
+        target = postgres_url if _is_postgres_url(postgres_url) else None
+        if target == _TOKEN_POOL_URL and (_TOKEN_POOL is not None or target is None):
+            return
+
+        if _TOKEN_POOL is not None:
+            try:
+                _TOKEN_POOL.close()
+            except Exception as exc:
+                logger.warning(
+                    "Failed to close previous token registry pool",
+                    extra={"error_type": type(exc).__name__},
+                )
+            _TOKEN_POOL = None
+            _TOKEN_POOL_URL = None
+
+        if target is None:
+            return
+
+        from psycopg_pool import ConnectionPool
+
+        pool = ConnectionPool(target, min_size=1, max_size=5, open=True)
+        try:
+            with pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(_TOKEN_REGISTRY_DDL)
+                conn.commit()
+        except Exception:
+            pool.close()
+            raise
+
+        _TOKEN_POOL = pool
+        _TOKEN_POOL_URL = target
+
+
+def close_token_registry() -> None:
+    """Close any open PostgreSQL connection pool for the token registry."""
+    configure_token_registry(None)
+
+
+def _get_token_pool() -> Any:
+    """Return active PostgreSQL pool, initializing lazily from ATLAS_DATABASE_URL when set."""
+    with _REGISTRY_LOCK:
+        env_url = os.getenv("ATLAS_DATABASE_URL")
+        if _TOKEN_POOL is None and _is_postgres_url(env_url):
+            configure_token_registry(env_url)
+        elif _TOKEN_POOL is not None and _is_postgres_url(env_url) and env_url != _TOKEN_POOL_URL:
+            configure_token_registry(env_url)
+        return _TOKEN_POOL
 
 
 def revoke_token(token: str) -> None:
-    """Revoke an active API token."""
-    _REVOKED_TOKENS.add(token.strip())
+    """Revoke an active API token (persisted to PostgreSQL when configured)."""
+    clean = token.strip()
+    with _REGISTRY_LOCK:
+        pool = _get_token_pool()
+        if pool is not None:
+            token_hash = _hash_token(clean)
+            with pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO api_token_registry (token_hash, revoked, updated_at)
+                        VALUES (%s, TRUE, NOW())
+                        ON CONFLICT (token_hash) DO UPDATE SET
+                            revoked = TRUE,
+                            updated_at = NOW();
+                        """,
+                        (token_hash,),
+                    )
+                conn.commit()
+            return
+        _REVOKED_TOKENS.add(clean)
 
 
 def is_token_revoked(token: str) -> bool:
     """Check if an API token has been explicitly revoked."""
-    return token.strip() in _REVOKED_TOKENS
+    clean = token.strip()
+    with _REGISTRY_LOCK:
+        pool = _get_token_pool()
+        if pool is not None:
+            token_hash = _hash_token(clean)
+            with pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT revoked FROM api_token_registry WHERE token_hash = %s;",
+                        (token_hash,),
+                    )
+                    row = cur.fetchone()
+                    return bool(row and row[0])
+        return clean in _REVOKED_TOKENS
 
 
 def set_token_expiry(token: str, expires_at: float) -> None:
     """Set an explicit UNIX epoch expiration timestamp for a token."""
-    _TOKEN_EXPIRATIONS[token.strip()] = expires_at
+    clean = token.strip()
+    with _REGISTRY_LOCK:
+        pool = _get_token_pool()
+        if pool is not None:
+            token_hash = _hash_token(clean)
+            with pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO api_token_registry (token_hash, expires_at, updated_at)
+                        VALUES (%s, %s, NOW())
+                        ON CONFLICT (token_hash) DO UPDATE SET
+                            expires_at = EXCLUDED.expires_at,
+                            updated_at = NOW();
+                        """,
+                        (token_hash, float(expires_at)),
+                    )
+                conn.commit()
+            return
+        _TOKEN_EXPIRATIONS[clean] = expires_at
+
+
+def get_token_expiry(token: str) -> float | None:
+    """Return the configured UNIX epoch expiration timestamp for a token, if any."""
+    clean = token.strip()
+    with _REGISTRY_LOCK:
+        pool = _get_token_pool()
+        if pool is not None:
+            token_hash = _hash_token(clean)
+            with pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT expires_at FROM api_token_registry WHERE token_hash = %s;",
+                        (token_hash,),
+                    )
+                    row = cur.fetchone()
+                    if row and row[0] is not None:
+                        return float(row[0])
+                    return None
+        return _TOKEN_EXPIRATIONS.get(clean)
 
 
 def reset_token_registry() -> None:
     """Reset the token revocation and expiration registries (for testing)."""
-    _REVOKED_TOKENS.clear()
-    _TOKEN_EXPIRATIONS.clear()
+    with _REGISTRY_LOCK:
+        _REVOKED_TOKENS.clear()
+        _TOKEN_EXPIRATIONS.clear()
+        if _TOKEN_POOL is not None:
+            try:
+                with _TOKEN_POOL.connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("DELETE FROM api_token_registry;")
+                    conn.commit()
+            except Exception as exc:
+                logger.warning(
+                    "Failed to clear PostgreSQL token registry during reset",
+                    extra={"error_type": type(exc).__name__},
+                )
+            close_token_registry()
 
 
 def _extract_token(
@@ -116,7 +278,8 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if token in _TOKEN_EXPIRATIONS and time.time() > _TOKEN_EXPIRATIONS[token]:
+    expires_at = get_token_expiry(token)
+    if expires_at is not None and time.time() > expires_at:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="API key or token has expired.",

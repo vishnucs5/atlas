@@ -10,6 +10,7 @@ from atlas_storage.sqlite import SQLiteStorage
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from atlas_api.auth import close_token_registry, configure_token_registry
 from atlas_api.routes.approvals import router as approvals_router
 from atlas_api.routes.artifacts import router as artifacts_router
 from atlas_api.routes.collaboration import router as collaboration_router
@@ -62,11 +63,13 @@ async def lifespan(app: FastAPI):
 
             storage = PostgresStorage(db_url)
             storage.initialize()
+            configure_token_registry(db_url)
             logger.info(
                 "PostgresStorage initialized",
                 extra={"db_target": db_url.split("@")[-1] if "@" in db_url else "configured"},
             )
         else:
+            configure_token_registry(None)
             storage = SQLiteStorage(db_path)
             storage.initialize()
             logger.info("SQLiteStorage initialized", extra={"db_path": db_path})
@@ -106,6 +109,32 @@ async def lifespan(app: FastAPI):
             logger.error(
                 "Failed to close storage backend", extra={"error_type": type(exc).__name__}
             )
+
+    fed_state = getattr(app.state, "federation_state", None)
+    if (
+        fed_state is not None
+        and hasattr(fed_state, "storage")
+        and hasattr(fed_state.storage, "close")
+    ):
+        try:
+            fed_state.storage.close()
+        except Exception as exc:
+            logger.error(
+                "Failed to close federation storage backend",
+                extra={"error_type": type(exc).__name__},
+            )
+
+    ent_storage = getattr(app.state, "enterprise_storage", None)
+    if ent_storage is not None and hasattr(ent_storage, "close"):
+        try:
+            ent_storage.close()
+        except Exception as exc:
+            logger.error(
+                "Failed to close enterprise storage backend",
+                extra={"error_type": type(exc).__name__},
+            )
+
+    close_token_registry()
     logger.info("Shutting down ATLAS API service")
 
 

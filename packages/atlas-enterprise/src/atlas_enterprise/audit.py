@@ -91,7 +91,7 @@ class EnterpriseAuditLedger:
             # Ensure organization exists
             self.org_manager.get_organization(org_id)
 
-            chain = self._chains.setdefault(org_id, [])
+            chain = self._ensure_chain_loaded(org_id)
             sequence = len(chain) + 1
             previous_hash = chain[-1].record_hash if chain else GENESIS_HASH
 
@@ -138,6 +138,10 @@ class EnterpriseAuditLedger:
 
     def _ensure_chain_loaded(self, org_id: str) -> list[AuditRecord]:
         """Ensure the audit hash chain for an org is loaded in memory."""
+        if self.storage and getattr(self.storage, "postgres_url", None):
+            persisted = self.storage.get_audit_records(org_id, limit=100000)
+            self._chains[org_id] = list(persisted)
+            return self._chains[org_id]
         chain = self._chains.get(org_id)
         if (chain is None or len(chain) == 0) and self.storage:
             persisted = self.storage.get_audit_records(org_id, limit=100000)

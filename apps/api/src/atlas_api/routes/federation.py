@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -117,52 +119,70 @@ def _commit_mesh_lease_persistence(
         )
 
 
+def _is_postgres_url(value: str | None) -> bool:
+    return bool(value and value.startswith(("postgresql://", "postgres://")))
+
+
+def _hydrate_coordinators(
+    storage: FederationMeshStorage,
+    negotiator: ContractNegotiator,
+    mesh: SelfHealingMesh,
+    lineage: BlindedMerkleLineage,
+) -> None:
+    """Hydrate in-memory Phase 18 coordinators from durable storage."""
+    negotiator._contracts.clear()
+    for contract in storage.list_contracts():
+        negotiator._contracts[contract.contract_id] = contract
+
+    mesh._nodes.clear()
+    for row in storage.list_mesh_peers():
+        node = MeshNodeInfo(
+            node_id=str(row["node_id"]),
+            tenant_id=str(row["tenant_id"]),
+            endpoint=str(row["endpoint"]),
+            capabilities=list(row["capabilities"]),  # type: ignore[arg-type]
+            status=MeshNodeStatus(str(row["status"])),
+            last_heartbeat=float(row["last_heartbeat"]),  # type: ignore[arg-type]
+            missed_heartbeats=int(row["missed_heartbeats"]),  # type: ignore[arg-type]
+            active_tasks=int(row["active_tasks"]),  # type: ignore[arg-type]
+            max_concurrency=int(row["max_concurrency"]),  # type: ignore[arg-type]
+        )
+        mesh._nodes[node.node_id] = node
+
+    mesh._leases.clear()
+    max_active_lease_token = 0
+    for lease_row in storage.list_mesh_leases():
+        lease = MeshTaskLease(
+            task_id=str(lease_row["task_id"]),
+            node_id=str(lease_row["node_id"]),
+            fencing_token=int(lease_row["fencing_token"]),  # type: ignore[arg-type]
+            required_capabilities=list(lease_row["required_capabilities"]),  # type: ignore[arg-type]
+            assigned_at=float(lease_row["assigned_at"]),  # type: ignore[arg-type]
+        )
+        mesh._leases[lease.task_id] = lease
+        if lease.fencing_token > max_active_lease_token:
+            max_active_lease_token = lease.fencing_token
+    stored_counter = storage.get_fencing_counter()
+    mesh._fencing_counter = max(stored_counter, max_active_lease_token)
+
+    # Only blinded commitment nodes are persisted; salts and raw payloads stay ephemeral.
+    lineage._nodes = list(storage.list_blinded_lineage_nodes(lineage.organization_id))
+
+
 def _load_federation_state(
     db_path: str,
     *,
+    postgres_url: str | None = None,
     organization_id: str = DEFAULT_LINEAGE_ORGANIZATION_ID,
     state_lock: threading.Lock | None = None,
 ) -> _FederationState:
-    """Initialize durable SQLite WAL storage and hydrate Phase 18 coordinators."""
-    storage = FederationMeshStorage(db_path=db_path)
+    """Initialize durable SQLite WAL or PostgreSQL storage and hydrate Phase 18 coordinators."""
+    storage = FederationMeshStorage(db_path=db_path, postgres_url=postgres_url)
     try:
         negotiator = ContractNegotiator()
-        for contract in storage.list_contracts():
-            negotiator._contracts[contract.contract_id] = contract
-
         mesh = SelfHealingMesh()
-        for row in storage.list_mesh_peers():
-            node = MeshNodeInfo(
-                node_id=str(row["node_id"]),
-                tenant_id=str(row["tenant_id"]),
-                endpoint=str(row["endpoint"]),
-                capabilities=list(row["capabilities"]),  # type: ignore[arg-type]
-                status=MeshNodeStatus(str(row["status"])),
-                last_heartbeat=float(row["last_heartbeat"]),  # type: ignore[arg-type]
-                missed_heartbeats=int(row["missed_heartbeats"]),  # type: ignore[arg-type]
-                active_tasks=int(row["active_tasks"]),  # type: ignore[arg-type]
-                max_concurrency=int(row["max_concurrency"]),  # type: ignore[arg-type]
-            )
-            mesh._nodes[node.node_id] = node
-
-        max_active_lease_token = 0
-        for lease_row in storage.list_mesh_leases():
-            lease = MeshTaskLease(
-                task_id=str(lease_row["task_id"]),
-                node_id=str(lease_row["node_id"]),
-                fencing_token=int(lease_row["fencing_token"]),  # type: ignore[arg-type]
-                required_capabilities=list(lease_row["required_capabilities"]),  # type: ignore[arg-type]
-                assigned_at=float(lease_row["assigned_at"]),  # type: ignore[arg-type]
-            )
-            mesh._leases[lease.task_id] = lease
-            if lease.fencing_token > max_active_lease_token:
-                max_active_lease_token = lease.fencing_token
-        stored_counter = storage.get_fencing_counter()
-        mesh._fencing_counter = max(stored_counter, max_active_lease_token)
-
         lineage = BlindedMerkleLineage(organization_id=organization_id)
-        # Only blinded commitment nodes are persisted; salts and raw payloads stay ephemeral.
-        lineage._nodes = list(storage.list_blinded_lineage_nodes(organization_id))
+        _hydrate_coordinators(storage, negotiator, mesh, lineage)
 
         return _FederationState(
             storage=storage,
@@ -174,10 +194,42 @@ def _load_federation_state(
     except Exception as exc:
         logger.error(
             "Failed to initialize federation storage state",
-            extra={"error_type": type(exc).__name__, "is_memory": db_path == ":memory:"},
+            extra={
+                "error_type": type(exc).__name__,
+                "is_memory": not postgres_url and db_path == ":memory:",
+            },
         )
         storage.close()
         raise
+
+
+def _resolve_federation_backend(app_state: Any) -> tuple[str, str | None]:
+    """Resolve (db_path, postgres_url), preferring PostgreSQL when configured."""
+    explicit_pg = getattr(app_state, "federation_postgres_url", None)
+    if _is_postgres_url(explicit_pg):
+        return ":memory:", explicit_pg
+
+    explicit_app_db_path = getattr(app_state, "federation_db_path", None)
+    env_db_path = os.getenv("ATLAS_FEDERATION_DB_PATH")
+    env_db_url = os.getenv("ATLAS_DATABASE_URL")
+    is_prod = os.getenv("ATLAS_ENV", "development").lower() == "production"
+
+    if is_prod:
+        if _is_postgres_url(env_db_url):
+            return ":memory:", env_db_url
+        if explicit_app_db_path:
+            return str(explicit_app_db_path), None
+        raise RuntimeError(
+            "ATLAS_DATABASE_URL must be a PostgreSQL URL for federation routes when ATLAS_ENV=production."
+        )
+
+    if explicit_app_db_path:
+        return str(explicit_app_db_path), None
+    if env_db_path:
+        return env_db_path, None
+    if _is_postgres_url(env_db_url):
+        return ":memory:", env_db_url
+    return ":memory:", None
 
 
 def _get_state(request: Request) -> _FederationState:
@@ -190,23 +242,36 @@ def _get_state(request: Request) -> _FederationState:
     with state_lock:
         fed_state = getattr(app_state, "federation_state", None)
         if fed_state is None:
-            db_path = (
-                getattr(app_state, "federation_db_path", None)
-                or os.getenv("ATLAS_FEDERATION_DB_PATH")
-                or ":memory:"
-            )
+            db_path, postgres_url = _resolve_federation_backend(app_state)
             org_id = (
                 getattr(app_state, "federation_org_id", None)
                 or os.getenv("ATLAS_FEDERATION_ORG_ID")
                 or DEFAULT_LINEAGE_ORGANIZATION_ID
             )
-            fed_state = _load_federation_state(
-                db_path,
-                organization_id=org_id,
-                state_lock=state_lock,
-            )
+            kwargs: dict[str, Any] = {
+                "organization_id": org_id,
+                "state_lock": state_lock,
+            }
+            if postgres_url is not None:
+                kwargs["postgres_url"] = postgres_url
+            fed_state = _load_federation_state(db_path, **kwargs)
             app_state.federation_state = fed_state
         return fed_state
+
+
+@contextmanager
+def _locked_state(request: Request) -> Iterator[_FederationState]:
+    """Acquire the federation state lock and sync from shared PostgreSQL when active."""
+    state = _get_state(request)
+    with state.lock:
+        if state.storage.is_postgres:
+            _hydrate_coordinators(
+                state.storage,
+                state.contract_negotiator,
+                state.mesh_registry,
+                state.lineage_ledger,
+            )
+        yield state
 
 
 def _snapshot_mesh(
@@ -281,8 +346,7 @@ def propose_contract(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Header X-Initiator-Secret is required to sign the contract proposal.",
         )
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         try:
             contract = state.contract_negotiator.propose(
                 initiating_tenant=req.initiating_tenant,
@@ -312,16 +376,14 @@ def propose_contract(
 @router.get("/federation/contracts", response_model=list[FederatedTaskContract])
 def list_contracts(request: Request, tenant_id: str | None = None) -> list[FederatedTaskContract]:
     """List federated task contracts, optionally filtered by participating tenant."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         return state.contract_negotiator.list_contracts(tenant_id=tenant_id)
 
 
 @router.get("/federation/contracts/{contract_id}", response_model=FederatedTaskContract)
 def get_contract(request: Request, contract_id: str) -> FederatedTaskContract:
     """Fetch a single federated task contract by ID."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         contract = state.contract_negotiator.get(contract_id)
         if contract is None:
             raise HTTPException(
@@ -340,8 +402,7 @@ def countersign_contract(
     x_executor_secret: str = Header(default=""),
 ) -> FederatedTaskContract:
     """Verify initiator signature and counter-sign as executing tenant."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         contract = state.contract_negotiator.get(contract_id)
         if contract is None:
             raise HTTPException(
@@ -378,8 +439,7 @@ def activate_contract(
     x_executor_secret: str = Header(default=""),
 ) -> FederatedTaskContract:
     """Activate a dual-signed federated task contract."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         contract = state.contract_negotiator.get(contract_id)
         if contract is None:
             raise HTTPException(
@@ -411,8 +471,7 @@ def activate_contract(
 @router.post("/mesh/peers", response_model=MeshNodeInfo)
 def register_mesh_peer(request: Request, req: RegisterMeshNodeRequest) -> MeshNodeInfo:
     """Enroll a worker node into the self-healing agent mesh."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         node = MeshNodeInfo(
             node_id=req.node_id,
             tenant_id=req.tenant_id,
@@ -448,16 +507,14 @@ def list_mesh_peers(
     request: Request, status_filter: MeshNodeStatus | None = None
 ) -> list[MeshNodeInfo]:
     """List mesh worker nodes and their current health status."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         return state.mesh_registry.list_nodes(status=status_filter)
 
 
 @router.post("/mesh/peers/{node_id}/heartbeat", response_model=MeshNodeInfo)
 def heartbeat_mesh_peer(request: Request, node_id: str) -> MeshNodeInfo:
     """Record a gossip heartbeat for an enrolled mesh peer."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         previous = state.mesh_registry._nodes.get(node_id)
         previous_copy = previous.model_copy(deep=True) if previous is not None else None
         try:
@@ -480,8 +537,7 @@ def heartbeat_mesh_peer(request: Request, node_id: str) -> MeshNodeInfo:
 @router.post("/mesh/probe")
 def trigger_mesh_probe(request: Request) -> dict[str, Any]:
     """Run a gossip health probe, retiring dead peers and migrating in-flight tasks."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         snapshot = _snapshot_mesh(state.mesh_registry)
         report = state.mesh_registry.run_gossip_probe()
         try:
@@ -511,8 +567,7 @@ def trigger_mesh_probe(request: Request) -> dict[str, Any]:
 @router.post("/mesh/tasks")
 def assign_mesh_task(request: Request, req: AssignMeshTaskRequest) -> dict[str, Any]:
     """Assign a task to the least-loaded healthy capable node."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         snapshot = _snapshot_mesh(state.mesh_registry)
         try:
             lease = state.mesh_registry.assign_task(req.task_id, req.required_capabilities)
@@ -545,8 +600,7 @@ def assign_mesh_task(request: Request, req: AssignMeshTaskRequest) -> dict[str, 
 @router.post("/mesh/tasks/{task_id}/commit")
 def commit_mesh_task(request: Request, task_id: str, req: CommitMeshTaskRequest) -> dict[str, Any]:
     """Commit task completion guarded by monotonic fencing token."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         snapshot = _snapshot_mesh(state.mesh_registry)
         try:
             lease = state.mesh_registry.commit_task_result(task_id, req.node_id, req.fencing_token)
@@ -585,8 +639,7 @@ def verify_bft_quorum(req: QuorumVoteRequest) -> dict[str, Any]:
 @router.post("/federation/lineage/decisions")
 def record_blinded_decision(request: Request, req: RecordLineageDecisionRequest) -> dict[str, Any]:
     """Commit a decision payload as a salted blinded Merkle leaf."""
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         node = state.lineage_ledger.record_decision(
             tenant_id=req.tenant_id,
             blinded_label=req.blinded_label,
@@ -617,6 +670,5 @@ def export_blinded_lineage(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Header X-Lineage-Secret is required to sign the lineage bundle.",
         )
-    state = _get_state(request)
-    with state.lock:
+    with _locked_state(request) as state:
         return state.lineage_ledger.export_redacted_bundle(signing_secret=x_lineage_secret)

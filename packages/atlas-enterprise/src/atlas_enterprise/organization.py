@@ -99,6 +99,8 @@ class EnterpriseOrganizationManager:
     ) -> tuple[Organization, User, OrganizationMembership]:
         """Provision a new top-level enterprise organization and root owner identity."""
         with self._lock:
+            if self.storage and getattr(self.storage, "postgres_url", None):
+                self.list_organizations()
             if slug in self._org_slugs:
                 raise DuplicateEntityError(f"Organization slug '{slug}' is already registered")
 
@@ -147,6 +149,13 @@ class EnterpriseOrganizationManager:
     def get_organization(self, org_id: str) -> Organization | None:
         """Retrieve organization by ID."""
         with self._lock:
+            org: Organization | None = None
+            if self.storage and getattr(self.storage, "postgres_url", None):
+                org = self.storage.get_organization(org_id)
+                if org:
+                    self._orgs[org.org_id] = org
+                    self._org_slugs[org.slug] = org.org_id
+                return org
             org = self._orgs.get(org_id)
             if not org and self.storage:
                 org = self.storage.get_organization(org_id)
@@ -305,11 +314,17 @@ class EnterpriseOrganizationManager:
     def get_user(self, user_id: str) -> User:
         """Retrieve user identity by user_id."""
         with self._lock:
-            user = self._users.get(user_id)
-            if not user and self.storage:
+            user: User | None = None
+            if self.storage and getattr(self.storage, "postgres_url", None):
                 user = self.storage.get_user(user_id)
                 if user:
                     self._users[user.user_id] = user
+            else:
+                user = self._users.get(user_id)
+                if not user and self.storage:
+                    user = self.storage.get_user(user_id)
+                    if user:
+                        self._users[user.user_id] = user
             if not user:
                 raise EnterpriseOrganizationError(f"User '{user_id}' not found")
             return user
@@ -394,6 +409,11 @@ class EnterpriseOrganizationManager:
     def get_membership(self, org_id: str, user_id: str) -> OrganizationMembership | None:
         """Retrieve user membership within an organization."""
         with self._lock:
+            if self.storage and getattr(self.storage, "postgres_url", None):
+                mem = self.storage.get_membership(org_id, user_id)
+                if mem:
+                    self._memberships[f"{org_id}:{user_id}"] = mem
+                return mem
             mem = self._memberships.get(f"{org_id}:{user_id}")
             if not mem and self.storage:
                 mem = self.storage.get_membership(org_id, user_id)
